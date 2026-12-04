@@ -1,6 +1,9 @@
 export const escapeHtml = (str = '') => String(str)
-  .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
 
 // สร้างรหัสตรวจสอบ CRC16 สำหรับ PromptPay (EMVCo)
 function crc16(str) {
@@ -35,7 +38,7 @@ export function generatePromptPayPayload(id, amount) {
   return raw + crc16(raw);
 }
 
-// ย่อขนาดรูปสลิปก่อนบันทึกลงฐานข้อมูล
+// ย่อขนาดรูปสลิปโอนเงินก่อนบันทึกลงฐานข้อมูล
 export function compressImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -45,8 +48,13 @@ export function compressImage(file) {
         const maxDim = 720;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
-          if (width > height) { height = Math.round(height * maxDim / width); width = maxDim; }
-          else { width = Math.round(width * maxDim / height); height = maxDim; }
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
         }
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -62,7 +70,7 @@ export function compressImage(file) {
   });
 }
 
-// ตัดรูปเป็นจัตุรัสตรงกลางและย่อขนาดสำหรับทำรูปโปรไฟล์ (256x256)
+// ตัดรูปเป็นสี่เหลี่ยมจัตุรัสตรงกลางและย่อขนาดสำหรับรูปโปรไฟล์ (256x256)
 export function compressAvatar(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -87,7 +95,7 @@ export function compressAvatar(file) {
   });
 }
 
-// ย่อขนาดรูปสินค้าก่อนบันทึก (คงสัดส่วนภาพไว้ สูงสุด 500px โหลดไวทั้งหน้าร้าน)
+// ย่อขนาดรูปสินค้าก่อนบันทึก (คงสัดส่วนภาพไว้ สูงสุด 500px)
 export function compressProductImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -97,8 +105,13 @@ export function compressProductImage(file) {
         const maxDim = 500;
         let { width, height } = img;
         if (width > maxDim || height > maxDim) {
-          if (width > height) { height = Math.round(height * maxDim / width); width = maxDim; }
-          else { width = Math.round(width * maxDim / height); height = maxDim; }
+          if (width > height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
         }
         const canvas = document.createElement('canvas');
         canvas.width = width;
@@ -118,8 +131,12 @@ export function compressProductImage(file) {
 export function getBangkokNow() {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Bangkok',
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
     hour12: false
   }).formatToParts(new Date());
   const map = Object.fromEntries(parts.map(p => [p.type, p.value]));

@@ -19,6 +19,10 @@ import {
   escapeHtml, generatePromptPayPayload, compressImage, compressAvatar,
   compressProductImage, getBangkokNow, formatCountdown, sendDiscordNotification
 } from "./utils.js";
+import {
+  isWeekendKey, isSelectableDeliveryDate,
+  getFirstAvailableDeliveryDate, formatThaiDate, buildCalendarHTML
+} from "./calendar.js";
 
 const googleProvider = new GoogleAuthProvider();
 const RETENTION_DAYS = 30;
@@ -48,32 +52,64 @@ const state = {
   slipBase64: '',
   adminTab: 'picking',
   orderFilter: 'all',
+  orderDateFilter: 'all',
+  selectedDeliveryDate: '',
+  rescheduleOrderId: null,
+  rescheduleDate: '',
+  calOffset: { store: 0, admin: 0, checkout: 0, reschedule: 0 },
   dashboardPeriod: '7d',
   currentDateKey: getBangkokNow().dateKey,
   dailyStats: { orderCount: 0, itemCount: 0 },
   discordWebhookUrl: '',
   lastCanOrder: null,
-  unsubs: { orders: null, members: null, profile: null, myOrders: null, integrations: null, dailyStats: null, costs: null, coupons: null },
+  unsubs: {
+    orders: null,
+    members: null,
+    profile: null,
+    myOrders: null,
+    integrations: null,
+    dailyStats: null,
+    costs: null,
+    coupons: null
+  },
   settings: {
     shopName: 'ร้านชำห้อง 5/1',
     promptpayId: '0800000000',
     promptpayName: 'ยังไม่ตั้งชื่อบัญชี (ตั้งในหลังบ้าน)',
     pickupLocation: 'ห้อง ม.5/1 (มารับเองที่ห้อง)',
     inviteCode: 'PRY501',
-    cutoffNote: 'ปิดรับออเดอร์ 21.00 น. มารับของพรุ่งนี้ที่ห้อง ม.5/1',
+    cutoffNote: 'สั่งได้ทุกวัน เลือกรับของที่ห้อง ม.5/1',
     isOpen: true,
     autoCutoffEnabled: false,
     openTime: '06:00',
     cutoffTime: '21:00',
     dailyOrderCap: 0,
     dailyItemCap: 0,
+    closedDeliveryDates: [],
     categories: ['มาม่าดิบ', 'ขนมขบเคี้ยว', 'เครื่องเขียน', 'อื่นๆ']
   }
 };
 
+const statusMap = {
+  pending: { label: 'รอตรวจสลิป', cls: 'bg-amber-100 text-amber-800' },
+  confirmed: { label: 'ยืนยันยอดแล้ว', cls: 'bg-blue-100 text-blue-800' },
+  delivered: { label: 'รับของแล้ว', cls: 'bg-emerald-100 text-emerald-800' },
+  cancelled: { label: 'ยกเลิกแล้ว', cls: 'bg-rose-100 text-rose-700' }
+};
+
+const reqStatusMap = {
+  open: { label: 'รอพิจารณา', cls: 'bg-slate-100 text-slate-600' },
+  planned: { label: '🔥 กำลังหามาลง', cls: 'bg-amber-100 text-amber-800' },
+  added: { label: '✅ ลงขายแล้ว!', cls: 'bg-emerald-100 text-emerald-700' }
+};
+
+// ---------- ฟังก์ชันช่วยเหลือพื้นฐาน ----------
 function clearUserListeners() {
   ['orders', 'members', 'profile', 'myOrders', 'integrations', 'costs', 'coupons'].forEach(k => {
-    if (state.unsubs[k]) { state.unsubs[k](); state.unsubs[k] = null; }
+    if (state.unsubs[k]) {
+      state.unsubs[k]();
+      state.unsubs[k] = null;
+    }
   });
 }
 
@@ -86,7 +122,9 @@ function parseTimeToSeconds(hhmm, fallbackSec) {
 function toBangkokDateKey(dateObj) {
   const parts = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Bangkok',
-    year: 'numeric', month: '2-digit', day: '2-digit'
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
   }).formatToParts(dateObj);
   const m = Object.fromEntries(parts.map(p => [p.type, p.value]));
   return `${m.year}-${m.month}-${m.day}`;
@@ -110,7 +148,54 @@ function getDaysRemaining(timestampMs) {
   return Math.max(0, RETENTION_DAYS - elapsedDays);
 }
 
-// ลบรายการในถังขยะและหมวดสำเร็จที่อายุครบ 30 วันอัตโนมัติ (ทำงานเมื่อแอดมินเปิดระบบ)
+function renderAvatarContent(photoData, fallbackIcon = '👤') {
+  if (photoData && typeof photoData === 'string' && photoData.startsWith('data:image/')) {
+    return `<img src="${photoData}" class="w-full h-full object-cover" alt="profile">`;
+  }
+  return fallbackIcon;
+}
+
+function getBadgeStyle(badge) {
+  if (!badge) return '';
+  if (badge.includes('ขายดี')) return 'bg-rose-500 text-white';
+  if (badge.includes('มาใหม่')) return 'bg-emerald-500 text-white';
+  if (badge.includes('แนะนำ')) return 'bg-amber-500 text-white';
+  if (badge.includes('พิเศษ')) return 'bg-violet-600 text-white';
+  return 'bg-slate-800 text-white';
+}
+
+function renderProductMedia(p, heightClass = 'h-32') {
+  const badgeHtml = p.badge
+    ? `<span class="absolute top-2 left-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
+    : '';
+  let mediaHtml = '';
+  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
+    mediaHtml = `<img src="${p.photoData}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+  } else if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
+    mediaHtml = `<img src="${escapeHtml(p.icon.trim())}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+  } else {
+    mediaHtml = `<div class="w-full ${heightClass} rounded-xl bg-orange-50/70 flex items-center justify-center text-5xl">${escapeHtml(p.icon || '📦')}</div>`;
+  }
+  return `<div class="relative">${badgeHtml}${mediaHtml}</div>`;
+}
+
+function renderProductThumb(p) {
+  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
+    return `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
+  }
+  if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
+    return `<img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-cover" alt="">`;
+  }
+  return escapeHtml(p.icon || '📦');
+}
+
+function calculateCouponDiscount(coupon, subtotal) {
+  if (!coupon || subtotal <= 0) return 0;
+  const val = Number(coupon.value || 0);
+  const raw = coupon.type === 'percent' ? Math.round((subtotal * val) / 100) : val;
+  return Math.min(subtotal, Math.max(0, raw));
+}
+
 async function autoPurgeExpiredOrders() {
   if (!state.isAdmin) return;
   const now = Date.now();
@@ -130,7 +215,89 @@ async function autoPurgeExpiredOrders() {
   }
 }
 
-// ตรวจสอบสถานะเปิด-ปิดร้านรวมทั้งหมด
+// ---------- ปฏิทินวันจัดส่งทั้งหมด ----------
+function getDeliveryCountMap() {
+  const map = {};
+  state.orders.forEach(o => {
+    if (!o.isTrashed && !o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed') && o.deliveryDate) {
+      map[o.deliveryDate] = (map[o.deliveryDate] || 0) + 1;
+    }
+  });
+  return map;
+}
+
+function renderAllCalendars() {
+  const closed = state.settings.closedDeliveryDates || [];
+  const today = state.currentDateKey;
+
+  const storeEl = document.getElementById('store-calendar-box');
+  if (storeEl) {
+    storeEl.innerHTML = buildCalendarHTML({
+      calKey: 'store',
+      mode: 'customer',
+      todayKey: today,
+      monthOffset: state.calOffset.store,
+      closedDates: closed
+    });
+  }
+
+  const adminEl = document.getElementById('admin-calendar-box');
+  if (adminEl) {
+    adminEl.innerHTML = buildCalendarHTML({
+      calKey: 'admin',
+      mode: 'admin',
+      todayKey: today,
+      monthOffset: state.calOffset.admin,
+      closedDates: closed,
+      orderCountMap: getDeliveryCountMap(),
+      clickAction: 'app.toggleAdminDeliveryDate'
+    });
+  }
+
+  const chkModal = document.getElementById('checkout-modal');
+  if (chkModal && !chkModal.classList.contains('hidden')) {
+    if (state.selectedDeliveryDate && !isSelectableDeliveryDate(state.selectedDeliveryDate, today, closed)) {
+      state.selectedDeliveryDate = getFirstAvailableDeliveryDate(today, closed);
+    }
+    const lbl = document.getElementById('checkout-selected-date-label');
+    if (lbl) lbl.textContent = state.selectedDeliveryDate ? formatThaiDate(state.selectedDeliveryDate) : 'ไม่มีวันว่างใน 7 วันนี้';
+    const chkEl = document.getElementById('checkout-calendar-box');
+    if (chkEl) {
+      chkEl.innerHTML = buildCalendarHTML({
+        calKey: 'checkout',
+        mode: 'picker',
+        todayKey: today,
+        monthOffset: state.calOffset.checkout,
+        closedDates: closed,
+        selectedDate: state.selectedDeliveryDate,
+        clickAction: 'app.selectCheckoutDate'
+      });
+    }
+  }
+
+  const resModal = document.getElementById('reschedule-modal');
+  if (resModal && !resModal.classList.contains('hidden')) {
+    if (state.rescheduleDate && !isSelectableDeliveryDate(state.rescheduleDate, today, closed)) {
+      state.rescheduleDate = getFirstAvailableDeliveryDate(today, closed);
+    }
+    const lbl = document.getElementById('reschedule-selected-label');
+    if (lbl) lbl.textContent = state.rescheduleDate ? formatThaiDate(state.rescheduleDate) : 'ไม่มีวันว่างใน 7 วันนี้';
+    const resEl = document.getElementById('reschedule-calendar-box');
+    if (resEl) {
+      resEl.innerHTML = buildCalendarHTML({
+        calKey: 'reschedule',
+        mode: 'picker',
+        todayKey: today,
+        monthOffset: state.calOffset.reschedule,
+        closedDates: closed,
+        selectedDate: state.rescheduleDate,
+        clickAction: 'app.selectRescheduleDate'
+      });
+    }
+  }
+}
+
+// ---------- สถานะเปิด-ปิดร้าน, ตัดรอบอัตโนมัติ & โควตารายวัน ----------
 function getShopAvailability() {
   const s = state.settings;
   const stats = state.dailyStats;
@@ -258,7 +425,7 @@ function updateLiveAvailabilityUI(forceRenderProducts = false) {
 
   if (forceRenderProducts || state.lastCanOrder !== avail.canOrder) {
     state.lastCanOrder = avail.canOrder;
-    window.app.renderProducts();
+    window.app?.renderProducts();
     updateCartBar();
   }
 }
@@ -274,195 +441,7 @@ function subscribeDailyStats(dateKey) {
   });
 }
 
-setInterval(() => {
-  const nowKey = getBangkokNow().dateKey;
-  if (nowKey !== state.currentDateKey) subscribeDailyStats(nowKey);
-  updateLiveAvailabilityUI();
-}, 1000);
-
-function renderAvatarContent(photoData, fallbackIcon = '👤') {
-  if (photoData && typeof photoData === 'string' && photoData.startsWith('data:image/')) {
-    return `<img src="${photoData}" class="w-full h-full object-cover" alt="profile">`;
-  }
-  return fallbackIcon;
-}
-
-function getBadgeStyle(badge) {
-  if (!badge) return '';
-  if (badge.includes('ขายดี')) return 'bg-rose-500 text-white';
-  if (badge.includes('มาใหม่')) return 'bg-emerald-500 text-white';
-  if (badge.includes('แนะนำ')) return 'bg-amber-500 text-white';
-  if (badge.includes('พิเศษ')) return 'bg-violet-600 text-white';
-  return 'bg-slate-800 text-white';
-}
-
-function renderProductMedia(p, heightClass = 'h-32') {
-  const badgeHtml = p.badge
-    ? `<span class="absolute top-2 left-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
-    : '';
-  let mediaHtml = '';
-  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
-    mediaHtml = `<img src="${p.photoData}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
-  } else if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
-    mediaHtml = `<img src="${escapeHtml(p.icon.trim())}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
-  } else {
-    mediaHtml = `<div class="w-full ${heightClass} rounded-xl bg-orange-50/70 flex items-center justify-center text-5xl">${escapeHtml(p.icon || '📦')}</div>`;
-  }
-  return `<div class="relative">${badgeHtml}${mediaHtml}</div>`;
-}
-
-function renderProductThumb(p) {
-  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
-    return `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
-  }
-  if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
-    return `<img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-cover" alt="">`;
-  }
-  return escapeHtml(p.icon || '📦');
-}
-
-function calculateCouponDiscount(coupon, subtotal) {
-  if (!coupon || subtotal <= 0) return 0;
-  const val = Number(coupon.value || 0);
-  const raw = coupon.type === 'percent' ? Math.round(subtotal * val / 100) : val;
-  return Math.min(subtotal, Math.max(0, raw));
-}
-
-subscribeDailyStats(state.currentDateKey);
-
-onSnapshot(collection(db, 'requests'), (snap) => {
-  state.requests = snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (Number(b.voteCount || 0) - Number(a.voteCount || 0)) || ((b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)));
-  renderRequestsModal();
-  renderAdminRequests();
-  const badge = document.getElementById('request-badge-count');
-  if (badge) {
-    const openCount = state.requests.filter(r => r.status !== 'added').length;
-    badge.textContent = openCount;
-    badge.classList.toggle('hidden', openCount === 0);
-  }
-});
-
-// ---------- ระบบ Auth & ฟังข้อมูลแบบ Real-time ----------
-onAuthStateChanged(auth, (user) => {
-  clearUserListeners();
-  state.user = user && !user.isAnonymous ? user : null;
-  state.isAdmin = !!state.user && state.user.uid === ADMIN_UID;
-  state.userProfile = null;
-  state.productCosts = {};
-  state.orders = [];
-  state.myOrders = [];
-  state.members = [];
-  state.coupons = [];
-  state.discordWebhookUrl = '';
-
-  renderRequestsModal();
-
-  if (!state.user) {
-    updateMemberHeaderUI();
-    return;
-  }
-
-  state.unsubs.integrations = onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
-    state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
-    const input = document.getElementById('set-discord-webhook');
-    if (input) input.value = state.discordWebhookUrl;
-  });
-
-  state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
-    state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
-    updateMemberHeaderUI();
-
-    if (state.userProfile && !document.getElementById('profile-view-section').classList.contains('hidden')) {
-      renderProfileView();
-    }
-
-    if (!state.userProfile && !state.isAdmin) {
-      window.app.openProfileModal(true, true);
-    } else if (state.userProfile && state.pendingCheckout) {
-      state.pendingCheckout = false;
-      document.getElementById('profile-modal').classList.add('hidden');
-      window.app.openCheckout();
-    }
-  });
-
-  const myQ = query(collection(db, 'orders'), where('userId', '==', state.user.uid));
-  state.unsubs.myOrders = onSnapshot(myQ, (snap) => {
-    state.myOrders = snap.docs
-      .map(d => ({ id: d.id, ...d.data() }))
-      .filter(o => !o.isTrashed)
-      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-    renderMyOrders();
-  });
-
-  if (state.isAdmin) {
-    document.getElementById('admin-user-email').textContent = `แอดมิน: ${state.user.email}`;
-
-    state.unsubs.costs = onSnapshot(doc(db, 'settings', 'costs'), (snap) => {
-      state.productCosts = snap.exists() ? snap.data() : {};
-      renderAdminStock();
-      renderAdminDashboard();
-    });
-
-    state.unsubs.coupons = onSnapshot(collection(db, 'coupons'), (snap) => {
-      state.coupons = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
-      renderAdminCoupons();
-    });
-
-    const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
-    state.unsubs.orders = onSnapshot(ordQ, (snap) => {
-      state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      autoPurgeExpiredOrders();
-      renderPickingList();
-      window.app.renderAdminOrders();
-      window.app.renderAdminCompleted();
-      renderAdminTrash();
-      renderAdminDashboard();
-    });
-
-    state.unsubs.members = onSnapshot(collection(db, 'users'), (snap) => {
-      state.members = snap.docs
-        .map(d => ({ id: d.id, ...d.data() }))
-        .sort((a, b) => (a.classRoom || '').localeCompare(b.classRoom || '', 'th') || (a.nickname || '').localeCompare(b.nickname || '', 'th'));
-      window.app.renderAdminMembers();
-    });
-  }
-});
-
-onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
-  if (snap.exists()) {
-    const data = snap.data();
-    state.settings = {
-      ...state.settings,
-      ...data,
-      categories: Array.isArray(data.categories) && data.categories.length > 0
-        ? data.categories
-        : state.settings.categories
-    };
-  }
-  applySettingsToUI();
-  renderCategories();
-  renderAdminCategories();
-});
-
-onSnapshot(collection(db, 'products'), (snap) => {
-  state.products = snap.docs
-    .map(d => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || (a.name || '').localeCompare(b.name || '', 'th'));
-  renderCategories();
-  renderAdminCategories();
-  window.app.renderProducts();
-  renderAdminStock();
-  updateCartBar();
-}, (err) => {
-  document.getElementById('products-grid').innerHTML =
-    `<div class="col-span-full text-center py-10 text-rose-500 text-sm">เชื่อมต่อฐานข้อมูลไม่ได้ (${escapeHtml(err.message)})</div>`;
-});
-
-// ---------- แสดงผลส่วนโปรไฟล์มุมขวาบน & หน้าร้าน ----------
+// ---------- แสดงผลหน้าร้าน, โปรไฟล์ และออเดอร์ของฉัน ----------
 function updateMemberHeaderUI() {
   const loginBtn = document.getElementById('member-login-btn');
   const profBtn = document.getElementById('member-profile-btn');
@@ -513,7 +492,7 @@ function applySettingsToUI() {
   document.getElementById('storefront-pickup-text').textContent = s.pickupLocation || 'ห้อง ม.5/1';
   document.getElementById('checkout-pickup-text').textContent = s.pickupLocation || 'ห้อง ม.5/1';
   document.getElementById('success-pickup-note').textContent =
-    `พรุ่งนี้มารับของที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"`;
+    `มารับของตามวันที่เลือกที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"`;
 
   document.getElementById('set-shop-name').value = s.shopName || '';
   document.getElementById('set-pickup-location').value = s.pickupLocation || '';
@@ -529,6 +508,7 @@ function applySettingsToUI() {
   document.getElementById('set-daily-item-cap').value = Number(s.dailyItemCap || 0);
 
   updateLiveAvailabilityUI(true);
+  renderAllCalendars();
 }
 
 function renderCategories() {
@@ -574,7 +554,8 @@ function renderAdminCategories() {
 }
 
 function updateCartBar() {
-  let totalQty = 0, totalPrice = 0;
+  let totalQty = 0;
+  let totalPrice = 0;
   for (const [id, qty] of Object.entries(state.cart)) {
     const p = state.products.find(x => x.id === id);
     if (!p || qty <= 0) { delete state.cart[id]; continue; }
@@ -592,13 +573,6 @@ function updateCartBar() {
     bar.classList.add('hidden');
   }
 }
-
-// ---------- รีเควสต์ของที่อยากกิน ----------
-const reqStatusMap = {
-  open: { label: 'รอพิจารณา', cls: 'bg-slate-100 text-slate-600' },
-  planned: { label: '🔥 กำลังหามาลง', cls: 'bg-amber-100 text-amber-800' },
-  added: { label: '✅ ลงขายแล้ว!', cls: 'bg-emerald-100 text-emerald-700' }
-};
 
 function renderRequestsModal() {
   const box = document.getElementById('request-list');
@@ -663,7 +637,6 @@ function renderAdminRequests() {
   }).join('');
 }
 
-// ---------- สรุปยอดหน้าชำระเงิน & QR ----------
 function refreshCheckoutSummary() {
   const itemsEl = document.getElementById('checkout-items');
   let subtotal = 0;
@@ -728,14 +701,11 @@ function refreshCheckoutSummary() {
   }
 }
 
-const statusMap = {
-  pending: { label: 'รอตรวจสลิป', cls: 'bg-amber-100 text-amber-800' },
-  confirmed: { label: 'ยืนยันยอดแล้ว', cls: 'bg-blue-100 text-blue-800' },
-  delivered: { label: 'รับของแล้ว', cls: 'bg-emerald-100 text-emerald-800' },
-  cancelled: { label: 'ยกเลิกแล้ว', cls: 'bg-rose-100 text-rose-700' }
-};
-
 function renderMyOrders() {
+  const banner = document.getElementById('reschedule-alert-banner');
+  const needCount = state.myOrders.filter(o => o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed')).length;
+  if (banner) banner.classList.toggle('hidden', needCount === 0);
+
   const box = document.getElementById('my-orders-list');
   if (!box) return;
   if (!state.myOrders.length) {
@@ -744,40 +714,45 @@ function renderMyOrders() {
   }
   box.innerHTML = state.myOrders.map(o => {
     const st = statusMap[o.status] || statusMap.pending;
-    const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
     const isActive = o.status === 'pending' || o.status === 'confirmed';
+    const deliveryText = o.needsReschedule
+      ? `<span class="text-rose-600 font-semibold">⚠️ วันเดิม (${formatThaiDate(o.rescheduleFrom)}) งดส่ง — กรุณาเลือกวันใหม่</span>`
+      : `📅 นัดรับ: <strong>${formatThaiDate(o.deliveryDate)}</strong>`;
     return `
-      <div class="border rounded-2xl p-3.5 space-y-2.5 bg-slate-50/70">
+      <div class="border rounded-2xl p-3.5 space-y-2.5 ${o.needsReschedule ? 'bg-rose-50/70 border-rose-300' : 'bg-slate-50/70'}">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
-            ${isActive && o.packed ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดถุงพร้อมรับแล้ว</span>` : ''}
+            ${o.needsReschedule ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-rose-600 text-white">ต้องเลือกวันใหม่</span>` : ''}
+            ${isActive && !o.needsReschedule && o.packed ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดถุงพร้อมรับแล้ว</span>` : ''}
             <span class="text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
           </div>
         </div>
-        <p class="text-xs text-slate-500">🕒 ${timeStr} · 📍 ${escapeHtml(o.pickup || 'ห้อง ม.5/1')}</p>
+        <p class="text-xs text-slate-600">${deliveryText} · 📍 ${escapeHtml(o.pickup || 'ห้อง ม.5/1')}</p>
         <div class="bg-white rounded-xl p-2.5 text-xs space-y-1 border border-slate-100">
           ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
           ${o.discount > 0 ? `<div class="flex justify-between text-emerald-700 font-medium border-t pt-1 mt-1"><span>🎟️ โค้ด ${escapeHtml(o.couponCode || '')}</span><span>-฿${Number(o.discount).toLocaleString()}</span></div>` : ''}
         </div>
-        <div class="flex justify-between items-center pt-1 gap-2">
+        <div class="flex justify-between items-center pt-1 gap-2 flex-wrap">
           <div class="min-w-0">
             <p class="text-sm font-bold text-slate-900">รวม ฿${Number(o.total || 0).toLocaleString()}</p>
             ${o.note ? `<p class="text-[11px] text-slate-500 truncate">📝 ${escapeHtml(o.note)}</p>` : ''}
           </div>
-          <button onclick="app.reorder('${o.id}')" class="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
-            🔁 สั่งซ้ำบิลนี้
-          </button>
+          <div class="flex gap-1.5">
+            ${o.needsReschedule && isActive ? `<button onclick="app.openRescheduleModal('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">📅 เลือกวันรับใหม่</button>` : ''}
+            <button onclick="app.reorder('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white">🔁 สั่งซ้ำ</button>
+          </div>
         </div>
       </div>`;
   }).join('');
 }
 
-// ---------- แสดงผลหลังบ้าน: ใบจัดของ (พร้อมปุ่มเสร็จสิ้นล็อตนี้) ----------
+// ---------- แสดงผลหลังบ้าน: จัดของ / ถังขยะ / กำไร / โค้ด / สต็อก ----------
 function renderPickingList() {
   const box = document.getElementById('admin-tab-picking');
   if (!box) return;
-  const activeOrders = state.orders.filter(o => !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
+
+  const activeOrders = state.orders.filter(o => !o.needsReschedule && !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
   const confirmedOrders = activeOrders.filter(o => o.status === 'confirmed');
   const pendingOrders = activeOrders.filter(o => o.status === 'pending');
   const packedCount = activeOrders.filter(o => o.packed).length;
@@ -842,14 +817,19 @@ function renderPickingList() {
             </label>`;
         }).join('')}
 
-      ${confirmedOrders.length > 0 ? `
-        <button onclick="app.completePickingLot()" class="w-full mt-2 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
-          ✅ เสร็จสิ้นล็อตนี้ — ย้าย ${confirmedOrders.length} บิลที่ยืนยันแล้วไปหมวด "สำเร็จ"
-        </button>` : ''}
+      ${confirmedOrders.length > 0
+        ? `<button onclick="app.completePickingLot()" class="w-full mt-2 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+            ✅ เสร็จสิ้นล็อตนี้ — ย้าย ${confirmedOrders.length} บิลที่ยืนยันแล้วไปหมวด "สำเร็จ"
+          </button>`
+        : (activeOrders.length > 0
+            ? `<button disabled class="w-full mt-2 py-3 rounded-2xl bg-slate-100 text-slate-400 text-xs font-medium cursor-not-allowed">
+                กรุณากดยืนยันสลิปในแท็บ "📦 ออเดอร์" ก่อนกดเสร็จสิ้นล็อต
+              </button>`
+            : '')
+      }
     </div>`;
 }
 
-// ---------- ถังขยะออเดอร์ (รีเซ็ตทุก 30 วัน) ----------
 function renderAdminTrash() {
   const sumEl = document.getElementById('admin-trash-summary');
   const listEl = document.getElementById('admin-trash-list');
@@ -877,6 +857,7 @@ function renderAdminTrash() {
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-bold text-sm text-slate-700 line-through">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
               <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+              ${o.deliveryDate ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">📅 ${formatThaiDate(o.deliveryDate)}</span>` : ''}
               <span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-medium">⏳ ลบถาวรใน ${daysLeft} วัน</span>
             </div>
             <p class="font-semibold text-sm mt-1 text-slate-700">${escapeHtml(o.customerName)} · ${escapeHtml(o.room)}</p>
@@ -895,7 +876,6 @@ function renderAdminTrash() {
   }).join('');
 }
 
-// ---------- Dashboard ยอดขาย & กำไรสุทธิ (นับเฉพาะบิลที่ยืนยันสลิปแล้วเท่านั้น!) ----------
 function renderAdminDashboard() {
   const box = document.getElementById('admin-tab-dashboard');
   if (!box) return;
@@ -904,7 +884,6 @@ function renderAdminDashboard() {
   const todayKey = state.currentDateKey;
   const nonTrashed = state.orders.filter(o => !o.isTrashed);
 
-  // นับรายได้เฉพาะ confirmed และ delivered เท่านั้น (ไม่รวม pending ที่ยังไม่ตรวจสลิป)
   const verifiedOrders = nonTrashed.filter(o => o.status === 'confirmed' || o.status === 'delivered');
   const pendingOrders = nonTrashed.filter(o => o.status === 'pending');
   const pendingSum = pendingOrders.reduce((s, o) => s + Number(o.total || 0), 0);
@@ -1079,6 +1058,7 @@ function renderAdminCoupons() {
 
 function renderAdminStock() {
   const box = document.getElementById('admin-stock-list');
+  if (!box) return;
   if (!state.products.length) {
     box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ยังไม่มีสินค้า กดปุ่ม "✨ ลงสินค้าตัวอย่าง" ด้านบนเพื่อเริ่มต้นได้เลยครับ</div>';
     return;
@@ -1116,8 +1096,125 @@ function renderAdminStock() {
   }).join('');
 }
 
-// ---------- ฟังก์ชันที่เรียกจากปุ่ม HTML ----------
+// ---------- ฟังก์ชันที่ผูกกับปุ่มใน HTML (window.app) ----------
 window.app = {
+  // ---------- ระบบปฏิทินวันจัดส่ง & เลื่อนวันหยุดกะทันหัน ----------
+  shiftCalMonth(calKey, delta) {
+    state.calOffset[calKey] = (state.calOffset[calKey] || 0) + delta;
+    renderAllCalendars();
+  },
+
+  selectCheckoutDate(dateKey) {
+    state.selectedDeliveryDate = dateKey;
+    renderAllCalendars();
+  },
+
+  setOrderDateFilter(dateKey) {
+    state.orderDateFilter = dateKey;
+    this.renderAdminOrders();
+  },
+
+  async toggleAdminDeliveryDate(dateKey) {
+    if (!state.isAdmin || isWeekendKey(dateKey)) return;
+    const current = [...(state.settings.closedDeliveryDates || [])];
+    const isCurrentlyClosed = current.includes(dateKey);
+
+    if (isCurrentlyClosed) {
+      const next = current.filter(d => d !== dateKey);
+      await setDoc(doc(db, 'settings', 'shop'), { closedDeliveryDates: next }, { merge: true });
+      return;
+    }
+
+    const affected = state.orders.filter(o =>
+      !o.isTrashed && !o.needsReschedule && o.deliveryDate === dateKey &&
+      (o.status === 'pending' || o.status === 'confirmed')
+    );
+
+    if (affected.length > 0) {
+      if (confirm(`วัน ${formatThaiDate(dateKey)} มีออเดอร์นัดส่งอยู่ ${affected.length} บิล\n\nกด OK เพื่อ "งดส่งวันนี้ + ส่งบิลกลับให้ลูกค้าเลือกวันใหม่"`)) {
+        await this.cancelDeliveryDate(dateKey);
+      }
+      return;
+    }
+
+    await setDoc(doc(db, 'settings', 'shop'), { closedDeliveryDates: [...current, dateKey] }, { merge: true });
+  },
+
+  async cancelSelectedDeliveryDate() {
+    if (state.orderDateFilter === 'all' || state.orderDateFilter === 'reschedule') return;
+    await this.cancelDeliveryDate(state.orderDateFilter);
+  },
+
+  async cancelDeliveryDate(dateKey) {
+    const affected = state.orders.filter(o =>
+      !o.isTrashed && !o.needsReschedule && o.deliveryDate === dateKey &&
+      (o.status === 'pending' || o.status === 'confirmed')
+    );
+    if (!confirm(`ยืนยันงดส่งวัน ${formatThaiDate(dateKey)}?\n• ระบบจะปิดวันนี้บนปฏิทินอัตโนมัติ\n• ส่งคืน ${affected.length} บิลให้ลูกค้าเลือกวันรับใหม่ (ภายใน 7 วัน)`)) return;
+
+    try {
+      const closed = new Set(state.settings.closedDeliveryDates || []);
+      closed.add(dateKey);
+      await setDoc(doc(db, 'settings', 'shop'), { closedDeliveryDates: [...closed] }, { merge: true });
+
+      for (const o of affected) {
+        await updateDoc(doc(db, 'orders', o.id), {
+          needsReschedule: true,
+          rescheduleFrom: dateKey,
+          deliveryDate: '',
+          packed: false
+        });
+      }
+      state.orderDateFilter = 'all';
+      alert(`ยกเลิกการจัดส่งวัน ${formatThaiDate(dateKey)} และแจ้งลูกค้าทั้ง ${affected.length} บิลเรียบร้อยครับ!`);
+    } catch (err) {
+      alert('ยกเลิกไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  openRescheduleModal(orderId) {
+    const o = state.myOrders.find(x => x.id === orderId);
+    if (!o) return;
+    state.rescheduleOrderId = orderId;
+    state.calOffset.reschedule = 0;
+    state.rescheduleDate = getFirstAvailableDeliveryDate(state.currentDateKey, state.settings.closedDeliveryDates);
+    document.getElementById('reschedule-order-info').textContent =
+      `บิล ${o.orderCode} (วันเดิม ${formatThaiDate(o.rescheduleFrom)} งดจัดส่ง)`;
+    document.getElementById('reschedule-modal').classList.remove('hidden');
+    renderAllCalendars();
+  },
+
+  closeRescheduleModal() {
+    state.rescheduleOrderId = null;
+    document.getElementById('reschedule-modal').classList.add('hidden');
+  },
+
+  selectRescheduleDate(dateKey) {
+    state.rescheduleDate = dateKey;
+    renderAllCalendars();
+  },
+
+  async confirmReschedule() {
+    if (!state.rescheduleOrderId || !state.rescheduleDate) {
+      return alert('กรุณาเลือกวันจัดส่งใหม่ก่อนครับ');
+    }
+    if (!isSelectableDeliveryDate(state.rescheduleDate, state.currentDateKey, state.settings.closedDeliveryDates)) {
+      return alert('วันที่เลือกไม่เปิดให้บริการแล้ว กรุณาเลือกวันอื่นครับ');
+    }
+    try {
+      await updateDoc(doc(db, 'orders', state.rescheduleOrderId), {
+        deliveryDate: state.rescheduleDate,
+        needsReschedule: false,
+        rescheduledAt: serverTimestamp()
+      });
+      alert(`เปลี่ยนวันรับของเป็น ${formatThaiDate(state.rescheduleDate)} เรียบร้อยแล้วครับ!`);
+      this.closeRescheduleModal();
+    } catch (err) {
+      alert('บันทึกวันใหม่ไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  // ---------- หน้าร้าน & ตะกร้า ----------
   selectCategoryByIndex(idx) {
     state.selectedCategory = state.displayCategories[idx] || 'ทั้งหมด';
     renderCategories();
@@ -1131,6 +1228,7 @@ window.app = {
       (!kw || (p.name || '').toLowerCase().includes(kw))
     );
     const grid = document.getElementById('products-grid');
+    if (!grid) return;
     if (!list.length) {
       grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-400 text-sm">ไม่พบสินค้าในหมวดนี้</div>';
       return;
@@ -1175,13 +1273,20 @@ window.app = {
   },
 
   // ---------- กล่องรีเควสต์ ----------
-  openRequestModal() { renderRequestsModal(); document.getElementById('request-modal').classList.remove('hidden'); },
-  closeRequestModal() { document.getElementById('request-modal').classList.add('hidden'); },
+  openRequestModal() {
+    renderRequestsModal();
+    document.getElementById('request-modal').classList.remove('hidden');
+  },
+  closeRequestModal() {
+    document.getElementById('request-modal').classList.add('hidden');
+  },
   async submitRequest(e) {
     e.preventDefault();
     if (!state.user) {
       alert('กรุณาเข้าสู่ระบบสมาชิกก่อนส่งรีเควสต์ครับ');
-      this.closeRequestModal(); this.openMemberAuth(); return;
+      this.closeRequestModal();
+      this.openMemberAuth();
+      return;
     }
     const nameInput = document.getElementById('req-item-name');
     const noteInput = document.getElementById('req-item-note');
@@ -1189,20 +1294,28 @@ window.app = {
     if (!name) return;
     try {
       await addDoc(collection(db, 'requests'), {
-        name, note: noteInput.value.trim(),
+        name,
+        note: noteInput.value.trim(),
         userId: state.user.uid,
         authorName: state.userProfile?.nickname || (state.isAdmin ? 'เจ้าของร้าน' : 'นักเรียน'),
         authorRoom: state.userProfile?.classRoom || '',
-        voters: [state.user.uid], voteCount: 1, status: 'open',
+        voters: [state.user.uid],
+        voteCount: 1,
+        status: 'open',
         createdAt: serverTimestamp()
       });
-      nameInput.value = ''; noteInput.value = '';
-    } catch (err) { alert('ส่งรีเควสต์ไม่สำเร็จ: ' + err.message); }
+      nameInput.value = '';
+      noteInput.value = '';
+    } catch (err) {
+      alert('ส่งรีเควสต์ไม่สำเร็จ: ' + err.message);
+    }
   },
   async toggleRequestVote(reqId) {
     if (!state.user) {
       alert('กรุณาเข้าสู่ระบบสมาชิกก่อนกดโหวตครับ');
-      this.closeRequestModal(); this.openMemberAuth(); return;
+      this.closeRequestModal();
+      this.openMemberAuth();
+      return;
     }
     const reqRef = doc(db, 'requests', reqId);
     try {
@@ -1211,13 +1324,20 @@ window.app = {
         if (!snap.exists()) return;
         const voters = Array.isArray(snap.data().voters) ? [...snap.data().voters] : [];
         const idx = voters.indexOf(state.user.uid);
-        if (idx >= 0) voters.splice(idx, 1); else voters.push(state.user.uid);
+        if (idx >= 0) voters.splice(idx, 1);
+        else voters.push(state.user.uid);
         tx.update(reqRef, { voters, voteCount: voters.length });
       });
-    } catch (err) { alert('โหวตไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('โหวตไม่สำเร็จ: ' + err.message);
+    }
   },
-  async setRequestStatus(reqId, status) { await updateDoc(doc(db, 'requests', reqId), { status }); },
-  async deleteRequest(reqId) { if (confirm('ลบรายการรีเควสต์นี้?')) await deleteDoc(doc(db, 'requests', reqId)); },
+  async setRequestStatus(reqId, status) {
+    await updateDoc(doc(db, 'requests', reqId), { status });
+  },
+  async deleteRequest(reqId) {
+    if (confirm('ลบรายการรีเควสต์นี้?')) await deleteDoc(doc(db, 'requests', reqId));
+  },
 
   // ---------- สั่งซ้ำบิลเดิม ----------
   reorder(orderId) {
@@ -1227,26 +1347,36 @@ window.app = {
     if (!order || !Array.isArray(order.items) || !order.items.length) return;
 
     let addedItems = 0;
-    const unavailable = [], adjusted = [];
+    const unavailable = [];
+    const adjusted = [];
     for (const it of order.items) {
       const p = state.products.find(x => x.id === it.productId) || state.products.find(x => x.name === it.name);
-      if (!p || p.stock <= 0) { unavailable.push(it.name); continue; }
+      if (!p || p.stock <= 0) {
+        unavailable.push(it.name);
+        continue;
+      }
       const desired = (state.cart[p.id] || 0) + Number(it.qty || 1);
-      if (desired > p.stock) { state.cart[p.id] = p.stock; adjusted.push(`${p.name} (ใส่ได้สูงสุด ${p.stock} ชิ้น)`); }
-      else state.cart[p.id] = desired;
+      if (desired > p.stock) {
+        state.cart[p.id] = p.stock;
+        adjusted.push(`${p.name} (ใส่ได้สูงสุด ${p.stock} ชิ้น)`);
+      } else {
+        state.cart[p.id] = desired;
+      }
       addedItems++;
     }
 
-    this.renderProducts(); updateCartBar();
+    this.renderProducts();
+    updateCartBar();
     if (addedItems === 0) return alert('ขออภัยครับ สินค้าในบิลนี้หมดสต็อกหรือเลิกขายทั้งหมดแล้ว');
-    this.closeMyOrders(); this.showStorefront();
+    this.closeMyOrders();
+    this.showStorefront();
 
     const notes = [];
     if (adjusted.length) notes.push('• ปรับจำนวนตามสต็อกจริง: ' + adjusted.join(', '));
     if (unavailable.length) notes.push('• สินค้าหมดแล้ว (ไม่ได้เพิ่ม): ' + unavailable.join(', '));
     alert(notes.length
       ? `เพิ่มสินค้าจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ\n\n${notes.join('\n')}`
-      : `เพิ่มสินค้าครบทุกรายการจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ กดแถบตะกร้าด้านล่างเพื่อชำระเงินได้เลย!`);
+      : `เพิ่มสินค้าครบทุกรายการจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ กดแถบตะกร้าด้านล่างเพื่อเลือกวันรับและชำระเงินได้เลย!`);
   },
 
   // ---------- ระบบสมาชิก & เปลี่ยนรหัสผ่านเอง ----------
@@ -1313,7 +1443,9 @@ window.app = {
       };
       errEl.textContent = msgMap[err.code] || ('เกิดข้อผิดพลาด: ' + err.message);
       errEl.classList.remove('hidden');
-    } finally { btn.disabled = false; }
+    } finally {
+      btn.disabled = false;
+    }
   },
   openProfileModal(isFirstTime = false, startInEdit = false) {
     const hasProfile = !!state.userProfile;
@@ -1361,7 +1493,8 @@ window.app = {
       return;
     }
 
-    btn.disabled = true; btn.textContent = 'กำลังอัปเดตรหัสผ่าน...';
+    btn.disabled = true;
+    btn.textContent = 'กำลังอัปเดตรหัสผ่าน...';
     try {
       const cred = EmailAuthProvider.credential(state.user.email, currentPw);
       await reauthenticateWithCredential(state.user, cred);
@@ -1378,7 +1511,8 @@ window.app = {
       errEl.textContent = msgMap[err.code] || ('เปลี่ยนรหัสผ่านไม่สำเร็จ: ' + err.message);
       errEl.classList.remove('hidden');
     } finally {
-      btn.disabled = false; btn.textContent = 'บันทึกรหัสผ่านใหม่';
+      btn.disabled = false;
+      btn.textContent = 'บันทึกรหัสผ่านใหม่';
     }
   },
   async sendOwnPasswordResetEmail() {
@@ -1422,7 +1556,11 @@ window.app = {
   },
   cancelProfileEdit() {
     if (!state.userProfile) return;
-    if (state.pendingCheckout) { state.pendingCheckout = false; this.closeProfileModal(); return; }
+    if (state.pendingCheckout) {
+      state.pendingCheckout = false;
+      this.closeProfileModal();
+      return;
+    }
     this.openProfileModal(false, false);
   },
   async handleAvatarSelect(e) {
@@ -1433,7 +1571,9 @@ window.app = {
       state.avatarDraft = compressed;
       document.getElementById('prof-edit-avatar').innerHTML = renderAvatarContent(compressed, '👤');
       document.getElementById('prof-remove-avatar-btn').classList.remove('hidden');
-    } catch { alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ'); }
+    } catch {
+      alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
+    }
   },
   removeAvatar() {
     state.avatarDraft = '';
@@ -1459,7 +1599,9 @@ window.app = {
     const data = {
       nickname: document.getElementById('prof-nickname').value.trim(),
       firstName: document.getElementById('prof-firstname').value.trim(),
-      grade, room, classRoom: `${grade}/${room}`,
+      grade,
+      room,
+      classRoom: `${grade}/${room}`,
       studentId: document.getElementById('prof-student-id').value.trim(),
       contact: document.getElementById('prof-contact').value.trim(),
       email: state.user.email || '',
@@ -1471,16 +1613,26 @@ window.app = {
     try {
       await setDoc(doc(db, 'users', state.user.uid), data, { merge: true });
       state.avatarDraft = undefined;
-      if (wasNew || state.pendingCheckout) document.getElementById('profile-modal').classList.add('hidden');
-      else {
+      if (wasNew || state.pendingCheckout) {
+        document.getElementById('profile-modal').classList.add('hidden');
+      } else {
         state.userProfile = { ...(state.userProfile || {}), ...data };
         this.openProfileModal(false, false);
       }
-    } catch (err) { alert('บันทึกข้อมูลไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('บันทึกข้อมูลไม่สำเร็จ: ' + err.message);
+    }
   },
-  async logoutMember() { await signOut(auth); document.getElementById('profile-modal').classList.add('hidden'); },
-  openMyOrders() { document.getElementById('my-orders-modal').classList.remove('hidden'); },
-  closeMyOrders() { document.getElementById('my-orders-modal').classList.add('hidden'); },
+  async logoutMember() {
+    await signOut(auth);
+    document.getElementById('profile-modal').classList.add('hidden');
+  },
+  openMyOrders() {
+    document.getElementById('my-orders-modal').classList.remove('hidden');
+  },
+  closeMyOrders() {
+    document.getElementById('my-orders-modal').classList.add('hidden');
+  },
 
   // ---------- ชำระเงิน & โค้ดส่วนลด ----------
   openCheckout() {
@@ -1506,12 +1658,20 @@ window.app = {
 
     refreshCheckoutSummary();
     document.getElementById('checkout-modal').classList.remove('hidden');
+
+    state.calOffset.checkout = 0;
+    state.selectedDeliveryDate = getFirstAvailableDeliveryDate(state.currentDateKey, state.settings.closedDeliveryDates);
+    renderAllCalendars();
   },
   async applyCoupon() {
     const code = document.getElementById('coupon-input').value.trim().toUpperCase();
     const statusEl = document.getElementById('coupon-status');
     statusEl.classList.remove('hidden');
-    if (!code) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'กรุณากรอกรหัสโค้ดก่อนครับ'; return; }
+    if (!code) {
+      statusEl.className = 'text-xs text-rose-600';
+      statusEl.textContent = 'กรุณากรอกรหัสโค้ดก่อนครับ';
+      return;
+    }
 
     let subtotal = 0;
     for (const [id, qty] of Object.entries(state.cart)) {
@@ -1521,14 +1681,26 @@ window.app = {
 
     try {
       const snap = await getDoc(doc(db, 'coupons', code));
-      if (!snap.exists()) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'ไม่พบโค้ดส่วนลดนี้ครับ'; return; }
+      if (!snap.exists()) {
+        statusEl.className = 'text-xs text-rose-600';
+        statusEl.textContent = 'ไม่พบโค้ดส่วนลดนี้ครับ';
+        return;
+      }
       const c = { id: snap.id, ...snap.data() };
-      if (!c.active) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'โค้ดส่วนลดนี้ปิดใช้งานแล้วครับ'; return; }
+      if (!c.active) {
+        statusEl.className = 'text-xs text-rose-600';
+        statusEl.textContent = 'โค้ดส่วนลดนี้ปิดใช้งานแล้วครับ';
+        return;
+      }
       if (Number(c.maxUses || 0) > 0 && Number(c.usedCount || 0) >= Number(c.maxUses)) {
-        statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'โค้ดส่วนลดนี้ถูกใช้ครบสิทธิ์แล้วครับ'; return;
+        statusEl.className = 'text-xs text-rose-600';
+        statusEl.textContent = 'โค้ดส่วนลดนี้ถูกใช้ครบสิทธิ์แล้วครับ';
+        return;
       }
       if (subtotal < Number(c.minSpend || 0)) {
-        statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = `โค้ดนี้ใช้ได้เมื่อสั่งขั้นต่ำ ฿${Number(c.minSpend).toLocaleString()} ครับ`; return;
+        statusEl.className = 'text-xs text-rose-600';
+        statusEl.textContent = `โค้ดนี้ใช้ได้เมื่อสั่งขั้นต่ำ ฿${Number(c.minSpend).toLocaleString()} ครับ`;
+        return;
       }
 
       state.appliedCoupon = c;
@@ -1539,7 +1711,10 @@ window.app = {
       statusEl.className = 'text-xs text-emerald-700 font-medium';
       statusEl.textContent = `✅ ใช้โค้ด ${c.code} สำเร็จ! ลดไป ฿${disc.toLocaleString()} (อัปเดต QR แล้ว)`;
       refreshCheckoutSummary();
-    } catch (err) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'ตรวจโค้ดไม่ได้: ' + err.message; }
+    } catch (err) {
+      statusEl.className = 'text-xs text-rose-600';
+      statusEl.textContent = 'ตรวจโค้ดไม่ได้: ' + err.message;
+    }
   },
   clearCoupon() {
     state.appliedCoupon = null;
@@ -1550,8 +1725,14 @@ window.app = {
     document.getElementById('coupon-status').classList.add('hidden');
     refreshCheckoutSummary();
   },
-  editProfileFromCheckout() { this.closeCheckout(); state.pendingCheckout = true; this.openProfileModal(false, true); },
-  closeCheckout() { document.getElementById('checkout-modal').classList.add('hidden'); },
+  editProfileFromCheckout() {
+    this.closeCheckout();
+    state.pendingCheckout = true;
+    this.openProfileModal(false, true);
+  },
+  closeCheckout() {
+    document.getElementById('checkout-modal').classList.add('hidden');
+  },
   async handleSlipSelect(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -1560,7 +1741,9 @@ window.app = {
       const preview = document.getElementById('slip-preview');
       preview.src = state.slipBase64;
       preview.classList.remove('hidden');
-    } catch { alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ'); }
+    } catch {
+      alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
+    }
   },
   async submitOrder(e) {
     e.preventDefault();
@@ -1568,23 +1751,32 @@ window.app = {
     if (!avail.canOrder) return alert(`ไม่สามารถสั่งซื้อได้ตอนนี้ (${avail.badgeText})`);
     if (!state.user || !state.userProfile) return alert('กรุณาเข้าสู่ระบบสมาชิกก่อนสั่งซื้อครับ');
 
+    if (!state.selectedDeliveryDate || !isSelectableDeliveryDate(state.selectedDeliveryDate, state.currentDateKey, state.settings.closedDeliveryDates)) {
+      return alert('กรุณาเลือกวันจัดส่งที่เปิดให้บริการภายใน 7 วันก่อนครับ');
+    }
+
     const slipRequired = document.getElementById('slip-input').required;
     if (slipRequired && !state.slipBase64) return alert('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
 
     const btn = document.getElementById('submit-order-btn');
-    btn.disabled = true; btn.textContent = 'กำลังตรวจสอบสต็อก โควตา & ส่วนลด...';
+    btn.disabled = true;
+    btn.textContent = 'กำลังตรวจสอบสต็อก โควตา & ส่วนลด...';
 
     try {
       const cartEntries = Object.entries(state.cart).filter(([, qty]) => qty > 0);
       const orderTotalQty = cartEntries.reduce((sum, [, qty]) => sum + Number(qty), 0);
       const orderCode = 'ORD-' + Math.random().toString(36).substring(2, 6).toUpperCase();
       const todayKey = getBangkokNow().dateKey;
+      const chosenDeliveryDate = state.selectedDeliveryDate;
       const u = state.userProfile;
       const noteVal = document.getElementById('cust-note').value.trim();
       const pickupVal = state.settings.pickupLocation || 'ห้อง ม.5/1';
       const couponId = state.appliedCoupon?.id || null;
 
-      let finalSubtotal = 0, finalDiscount = 0, finalTotal = 0, savedOrderItems = [];
+      let finalSubtotal = 0;
+      let finalDiscount = 0;
+      let finalTotal = 0;
+      let savedOrderItems = [];
 
       await runTransaction(db, async (tx) => {
         const statRef = doc(db, 'dailyStats', todayKey);
@@ -1594,16 +1786,21 @@ window.app = {
 
         const orderCap = Number(state.settings.dailyOrderCap || 0);
         const itemCap = Number(state.settings.dailyItemCap || 0);
-        if (orderCap > 0 && curOrders + 1 > orderCap) throw new Error(`โควตาออเดอร์วันนี้เต็มครบ ${orderCap} บิลแล้วครับ`);
+        if (orderCap > 0 && curOrders + 1 > orderCap) {
+          throw new Error(`โควตาออเดอร์วันนี้เต็มครบ ${orderCap} บิลแล้วครับ`);
+        }
         if (itemCap > 0 && curItems + orderTotalQty > itemCap) {
           throw new Error(`โควตาจำนวนชิ้นวันนี้เหลือแค่ ${Math.max(0, itemCap - curItems)} ชิ้นแล้วครับ`);
         }
 
-        let couponRef = null, couponData = null;
+        let couponRef = null;
+        let couponData = null;
         if (couponId) {
           couponRef = doc(db, 'coupons', couponId);
           const cpSnap = await tx.get(couponRef);
-          if (!cpSnap.exists() || !cpSnap.data().active) throw new Error('โค้ดส่วนลดนี้ไม่สามารถใช้งานได้แล้ว');
+          if (!cpSnap.exists() || !cpSnap.data().active) {
+            throw new Error('โค้ดส่วนลดนี้ไม่สามารถใช้งานได้แล้ว');
+          }
           couponData = cpSnap.data();
           if (Number(couponData.maxUses || 0) > 0 && Number(couponData.usedCount || 0) >= Number(couponData.maxUses)) {
             throw new Error('โค้ดส่วนลดนี้ถูกใช้ครบสิทธิ์พอดีครับ กรุณากดยกเลิกโค้ดแล้วลองใหม่');
@@ -1626,7 +1823,9 @@ window.app = {
           orderItems.push({ productId: s.id, name: s.data.name, price: s.data.price, qty: s.qty });
         }
         if (couponData) {
-          if (finalSubtotal < Number(couponData.minSpend || 0)) throw new Error(`ยอดสั่งซื้อไม่ถึงขั้นต่ำ ฿${couponData.minSpend} ของโค้ดส่วนลดครับ`);
+          if (finalSubtotal < Number(couponData.minSpend || 0)) {
+            throw new Error(`ยอดสั่งซื้อไม่ถึงขั้นต่ำ ฿${couponData.minSpend} ของโค้ดส่วนลดครับ`);
+          }
           finalDiscount = calculateCouponDiscount(couponData, finalSubtotal);
         }
         finalTotal = Math.max(0, finalSubtotal - finalDiscount);
@@ -1640,13 +1839,26 @@ window.app = {
 
         const orderRef = doc(collection(db, 'orders'));
         tx.set(orderRef, {
-          orderCode, dateKey: todayKey, userId: state.user.uid,
-          customerName: u.nickname, firstName: u.firstName, studentId: u.studentId,
-          room: u.classRoom, contact: u.contact, pickup: pickupVal, note: noteVal,
-          items: orderItems, subtotal: finalSubtotal, discount: finalDiscount,
-          couponCode: couponId || '', total: finalTotal,
+          orderCode,
+          dateKey: todayKey,
+          deliveryDate: chosenDeliveryDate,
+          needsReschedule: false,
+          userId: state.user.uid,
+          customerName: u.nickname,
+          firstName: u.firstName,
+          studentId: u.studentId,
+          room: u.classRoom,
+          contact: u.contact,
+          pickup: pickupVal,
+          note: noteVal,
+          items: orderItems,
+          subtotal: finalSubtotal,
+          discount: finalDiscount,
+          couponCode: couponId || '',
+          total: finalTotal,
           slipData: finalTotal > 0 ? state.slipBase64 : '',
-          packed: false, isTrashed: false,
+          packed: false,
+          isTrashed: false,
           status: finalTotal === 0 ? 'confirmed' : 'pending',
           createdAt: serverTimestamp()
         });
@@ -1655,29 +1867,43 @@ window.app = {
       if (state.discordWebhookUrl) {
         const extraNote = [noteVal, finalDiscount > 0 ? `ใช้โค้ด ${couponId} (-฿${finalDiscount})` : ''].filter(Boolean).join(' · ');
         sendDiscordNotification(state.discordWebhookUrl, {
-          shopName: state.settings.shopName, orderCode,
-          customerName: u.nickname, firstName: u.firstName, studentId: u.studentId,
-          room: u.classRoom, contact: u.contact, pickup: pickupVal,
-          note: extraNote, items: savedOrderItems, total: finalTotal
+          shopName: state.settings.shopName,
+          orderCode,
+          customerName: u.nickname,
+          firstName: u.firstName,
+          studentId: u.studentId,
+          room: u.classRoom,
+          contact: u.contact,
+          pickup: `${pickupVal} (นัดรับ ${formatThaiDate(chosenDeliveryDate)})`,
+          note: extraNote,
+          items: savedOrderItems,
+          total: finalTotal
         }).catch(() => {});
       }
 
-      state.cart = {}; state.slipBase64 = ''; state.appliedCoupon = null;
+      state.cart = {};
+      state.slipBase64 = '';
+      state.appliedCoupon = null;
       document.getElementById('checkout-form').reset();
       document.getElementById('slip-preview').classList.add('hidden');
-      this.closeCheckout(); this.renderProducts(); updateCartBar();
+      this.closeCheckout();
+      this.renderProducts();
+      updateCartBar();
 
       document.getElementById('success-order-code').textContent = orderCode;
       document.getElementById('success-order-summary').textContent =
-        `ยอดชำระสุทธิ ฿${finalTotal.toLocaleString()}${finalDiscount > 0 ? ` (ลดไป ฿${finalDiscount})` : ''} · ${finalTotal === 0 ? 'ยืนยันอัตโนมัติ' : 'รอตรวจสลิป'}`;
+        `นัดรับ ${formatThaiDate(chosenDeliveryDate)} · ยอดสุทธิ ฿${finalTotal.toLocaleString()}${finalDiscount > 0 ? ` (ลดไป ฿${finalDiscount})` : ''} · ${finalTotal === 0 ? 'ยืนยันอัตโนมัติ' : 'รอตรวจสลิป'}`;
       document.getElementById('success-modal').classList.remove('hidden');
     } catch (err) {
       alert('ไม่สามารถสั่งซื้อได้: ' + err.message);
     } finally {
-      btn.disabled = false; btn.textContent = 'ยืนยันการสั่งซื้อ';
+      btn.disabled = false;
+      btn.textContent = 'ยืนยันการสั่งซื้อ';
     }
   },
-  closeSuccess() { document.getElementById('success-modal').classList.add('hidden'); },
+  closeSuccess() {
+    document.getElementById('success-modal').classList.add('hidden');
+  },
 
   // ---------- หลังบ้าน ----------
   openAdmin() {
@@ -1685,41 +1911,56 @@ window.app = {
       document.getElementById('storefront-view').classList.add('hidden');
       document.getElementById('cart-bar').classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
+      renderAllCalendars();
     } else {
       document.getElementById('login-error').classList.add('hidden');
       document.getElementById('login-modal').classList.remove('hidden');
     }
   },
-  closeLogin() { document.getElementById('login-modal').classList.add('hidden'); },
+  closeLogin() {
+    document.getElementById('login-modal').classList.add('hidden');
+  },
   async handleAdminLogin(e) {
     e.preventDefault();
     const errEl = document.getElementById('login-error');
     const btn = document.getElementById('login-submit-btn');
     errEl.classList.add('hidden');
-    btn.disabled = true; btn.textContent = 'กำลังเข้าสู่ระบบ...';
+    btn.disabled = true;
+    btn.textContent = 'กำลังเข้าสู่ระบบ...';
     try {
       const cred = await signInWithEmailAndPassword(
-        auth, document.getElementById('admin-email').value.trim(), document.getElementById('admin-password').value
+        auth,
+        document.getElementById('admin-email').value.trim(),
+        document.getElementById('admin-password').value
       );
       if (cred.user.uid !== ADMIN_UID) {
         errEl.textContent = 'บัญชีนี้ไม่มีสิทธิ์แอดมิน (เช็ก ADMIN_UID ใน config.js ครับ)';
-        errEl.classList.remove('hidden'); return;
+        errEl.classList.remove('hidden');
+        return;
       }
       this.closeLogin();
       document.getElementById('storefront-view').classList.add('hidden');
       document.getElementById('cart-bar').classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
+      renderAllCalendars();
     } catch {
       errEl.textContent = 'อีเมลหรือรหัสผ่านไม่ถูกต้องครับ';
       errEl.classList.remove('hidden');
-    } finally { btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ'; }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'เข้าสู่ระบบ';
+    }
   },
   showStorefront() {
     document.getElementById('admin-view').classList.add('hidden');
     document.getElementById('storefront-view').classList.remove('hidden');
     updateCartBar();
+    renderAllCalendars();
   },
-  async logoutAdmin() { await signOut(auth); this.showStorefront(); },
+  async logoutAdmin() {
+    await signOut(auth);
+    this.showStorefront();
+  },
 
   switchAdminTab(tab) {
     state.adminTab = tab;
@@ -1731,9 +1972,14 @@ window.app = {
         : 'py-2.5 px-1 rounded-xl bg-white border text-slate-600';
     });
     if (tab === 'dashboard') renderAdminDashboard();
+    if (tab === 'completed') this.renderAdminCompleted();
+    if (tab === 'trash') renderAdminTrash();
   },
 
-  setDashboardPeriod(p) { state.dashboardPeriod = p; renderAdminDashboard(); },
+  setDashboardPeriod(p) {
+    state.dashboardPeriod = p;
+    renderAdminDashboard();
+  },
 
   togglePicked(name) {
     const key = 'picked_' + state.currentDateKey;
@@ -1743,9 +1989,9 @@ window.app = {
     renderPickingList();
   },
 
-  // ---------- ปิดล็อตในหน้าจัดของ -> ย้ายไปหมวดสำเร็จ ----------
+  // ---------- ปิดล็อตในหน้าจัดของ -> ย้ายไปแท็บสำเร็จ ----------
   async completePickingLot() {
-    const activeOrders = state.orders.filter(o => !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
+    const activeOrders = state.orders.filter(o => !o.needsReschedule && !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
     const confirmedOrders = activeOrders.filter(o => o.status === 'confirmed');
     const pendingOrders = activeOrders.filter(o => o.status === 'pending');
 
@@ -1776,8 +2022,11 @@ window.app = {
     }
   },
 
-  // ---------- แท็บออเดอร์ (รอตรวจ / ยืนยัน / ยกเลิก) ----------
-  setOrderFilter(f) { state.orderFilter = f; this.renderAdminOrders(); },
+  // ---------- แท็บออเดอร์แยกตามวันจัดส่ง ----------
+  setOrderFilter(f) {
+    state.orderFilter = f;
+    this.renderAdminOrders();
+  },
 
   renderAdminOrders() {
     const summaryEl = document.getElementById('admin-orders-summary');
@@ -1786,7 +2035,7 @@ window.app = {
     if (!listEl) return;
 
     const visibleOrders = state.orders.filter(o => !o.isTrashed && o.status !== 'delivered');
-    const activeOrders = visibleOrders.filter(o => o.status === 'pending' || o.status === 'confirmed');
+    const activeOrders = visibleOrders.filter(o => !o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed'));
     const packedActive = activeOrders.filter(o => o.packed).length;
     summaryEl.textContent = `กำลังดำเนินการ ${activeOrders.length} บิล · จัดใส่ถุงแล้ว ${packedActive}/${activeOrders.length} บิล`;
 
@@ -1797,9 +2046,43 @@ window.app = {
       <button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition ${state.orderFilter === k ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">${lbl}</button>
     `).join('');
 
+    const countMap = getDeliveryCountMap();
+    const deliveryDates = Object.keys(countMap).sort();
+    const reschedCount = visibleOrders.filter(o => o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed')).length;
+    if (state.orderDateFilter !== 'all' && state.orderDateFilter !== 'reschedule' && !countMap[state.orderDateFilter]) {
+      state.orderDateFilter = 'all';
+    }
+
+    const datesEl = document.getElementById('admin-orders-dates');
+    if (datesEl) {
+      const pills = [
+        `<button onclick="app.setOrderDateFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-medium shrink-0 ${state.orderDateFilter === 'all' ? 'bg-orange-500 text-white' : 'bg-orange-50 text-orange-700'}">📅 ทุกวัน (${activeOrders.length})</button>`,
+        ...deliveryDates.map(dk => `
+          <button onclick="app.setOrderDateFilter('${dk}')" class="px-3 py-1.5 rounded-xl text-xs font-medium shrink-0 ${state.orderDateFilter === dk ? 'bg-orange-500 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-700 hover:bg-orange-50'}">
+            🗓️ ${formatThaiDate(dk)} (${countMap[dk]})
+          </button>`),
+        ...(reschedCount > 0 ? [`<button onclick="app.setOrderDateFilter('reschedule')" class="px-3 py-1.5 rounded-xl text-xs font-semibold shrink-0 ${state.orderDateFilter === 'reschedule' ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-700 border border-rose-200'}">⏳ รอลูกค้าเปลี่ยนวัน (${reschedCount})</button>`] : [])
+      ];
+      datesEl.innerHTML = pills.join('');
+    }
+
+    const cancelBar = document.getElementById('admin-date-cancel-bar');
+    if (cancelBar) {
+      const showCancel = state.orderDateFilter !== 'all' && state.orderDateFilter !== 'reschedule' && countMap[state.orderDateFilter] > 0;
+      cancelBar.classList.toggle('hidden', !showCancel);
+      if (showCancel) {
+        document.getElementById('admin-date-cancel-text').textContent =
+          `🗓️ รายการนัดส่งวัน ${formatThaiDate(state.orderDateFilter)} (${countMap[state.orderDateFilter]} บิล)`;
+      }
+    }
+
     const kw = (document.getElementById('admin-orders-search')?.value || '').trim().toLowerCase();
     const filtered = visibleOrders.filter(o => {
       const isActive = o.status === 'pending' || o.status === 'confirmed';
+      let matchDate = true;
+      if (state.orderDateFilter === 'reschedule') matchDate = !!o.needsReschedule && isActive;
+      else if (state.orderDateFilter !== 'all') matchDate = !o.needsReschedule && o.deliveryDate === state.orderDateFilter && isActive;
+
       let matchFilter = true;
       if (state.orderFilter === 'unpacked') matchFilter = isActive && !o.packed;
       else if (state.orderFilter === 'packed') matchFilter = isActive && !!o.packed;
@@ -1812,7 +2095,7 @@ window.app = {
         (o.room || '').toLowerCase().includes(kw) ||
         (o.studentId || '').toLowerCase().includes(kw);
 
-      return matchFilter && matchKw;
+      return matchDate && matchFilter && matchKw;
     });
 
     if (!filtered.length) {
@@ -1825,13 +2108,16 @@ window.app = {
       const isActive = o.status === 'pending' || o.status === 'confirmed';
       const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
       return `
-        <div class="bg-white rounded-2xl border ${isActive && o.packed ? 'border-violet-300 ring-1 ring-violet-100' : 'border-slate-200'} p-4 space-y-3">
+        <div class="bg-white rounded-2xl border ${o.needsReschedule ? 'border-rose-300 bg-rose-50/30' : (isActive && o.packed ? 'border-violet-300 ring-1 ring-violet-100' : 'border-slate-200')} p-4 space-y-3">
           <div class="flex items-start justify-between gap-2">
             <div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
                 <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
-                ${isActive && o.packed ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดใส่ถุงแล้ว</span>` : ''}
+                ${o.needsReschedule
+                  ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-rose-100 text-rose-700">⏳ รอเปลี่ยนวัน</span>`
+                  : (o.deliveryDate ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-orange-50 text-orange-700">📅 ${formatThaiDate(o.deliveryDate)}</span>` : '')}
+                ${isActive && !o.needsReschedule && o.packed ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดใส่ถุงแล้ว</span>` : ''}
               </div>
               <p class="font-semibold text-sm mt-1">
                 ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}
@@ -1851,8 +2137,8 @@ window.app = {
           <div class="flex flex-wrap items-center gap-2 pt-1">
             ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
             ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white">✅ ยืนยันยอด</button>` : ''}
-            ${isActive ? `<button onclick="app.toggleOrderPacked('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl font-medium ${o.packed ? 'bg-violet-100 text-violet-800 border border-violet-300' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${o.packed ? '↩️ ยกเลิกติ๊กถุง' : '🛍️ จัดใส่ถุงแล้ว'}</button>` : ''}
-            ${o.status === 'confirmed' ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
+            ${isActive && !o.needsReschedule ? `<button onclick="app.toggleOrderPacked('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl font-medium ${o.packed ? 'bg-violet-100 text-violet-800 border border-violet-300' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${o.packed ? '↩️ ยกเลิกติ๊กถุง' : '🛍️ จัดใส่ถุงแล้ว'}</button>` : ''}
+            ${o.status === 'confirmed' && !o.needsReschedule ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
             ${o.status !== 'cancelled' ? `<button onclick="app.cancelOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200">ยกเลิก & คืนสต็อก</button>` : ''}
             <button onclick="app.moveOrderToTrash('${o.id}')" class="ml-auto text-xs px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700">🗑️ ลบ</button>
           </div>
@@ -1860,7 +2146,7 @@ window.app = {
     }).join('');
   },
 
-  // ---------- แท็บรายการที่สำเร็จ (อยู่ข้างถังขยะ รีเซ็ตทุก 30 วัน) ----------
+  // ---------- แท็บรายการที่สำเร็จ (รีเซ็ตทุก 30 วัน) ----------
   renderAdminCompleted() {
     const sumEl = document.getElementById('admin-completed-summary');
     const listEl = document.getElementById('admin-completed-list');
@@ -1899,6 +2185,7 @@ window.app = {
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-sm text-emerald-700">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
                 <span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-800">✅ สำเร็จ</span>
+                ${o.deliveryDate ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-700">📅 ${formatThaiDate(o.deliveryDate)}</span>` : ''}
                 ${o.completedLot ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-blue-50 text-blue-700">📦 ${escapeHtml(o.completedLot)}</span>` : ''}
                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">⏳ เหลือ ${daysLeft} วัน</span>
               </div>
@@ -1934,12 +2221,12 @@ window.app = {
     }
   },
 
-  // ---------- ถังขยะ: ย้ายลง / กู้คืน / ลบถาวร ----------
+  // ---------- ถังขยะ ----------
   async moveOrderToTrash(orderId) {
     const o = state.orders.find(x => x.id === orderId);
     if (!o) return;
     const warn = (o.status === 'pending' || o.status === 'confirmed')
-      ? `\n\n⚠️ หมายเหตุ: การย้ายลงถังขยะจะไม่คืนสต็อกอัตโนมัติ (หากเป็นบิลปลอมที่ต้องการคืนสต็อก กรุณากด "ยกเลิก & คืนสต็อก" ก่อนแล้วค่อยลบนะครับ)`
+      ? '\n\n⚠️ หมายเหตุ: การย้ายลงถังขยะจะไม่คืนสต็อกอัตโนมัติ (หากเป็นบิลปลอมที่ต้องการคืนสต็อก กรุณากด "ยกเลิก & คืนสต็อก" ก่อนแล้วค่อยลบนะครับ)'
       : '';
     if (!confirm(`ย้ายออเดอร์ ${o.orderCode} ลงถังขยะ? (เก็บไว้ 30 วันก่อนลบถาวรอัตโนมัติ)${warn}`)) return;
     await updateDoc(doc(db, 'orders', orderId), { isTrashed: true, trashedAtMs: Date.now() });
@@ -1987,7 +2274,7 @@ window.app = {
     if (!o || o.status === 'cancelled') return;
     if (!confirm(`ยืนยันยกเลิกออเดอร์ ${o.orderCode} และคืนสต็อก + โควตารายวันทั้งหมด?`)) return;
 
-    await updateDoc(doc(db, 'orders', orderId), { status: 'cancelled' });
+    await updateDoc(doc(db, 'orders', orderId), { status: 'cancelled', needsReschedule: false });
     for (const it of (o.items || [])) {
       try { await updateDoc(doc(db, 'products', it.productId), { stock: increment(it.qty) }); } catch {}
     }
@@ -2085,7 +2372,9 @@ window.app = {
     document.getElementById('admin-member-modal').classList.remove('hidden');
   },
 
-  closeAdminMemberModal() { document.getElementById('admin-member-modal').classList.add('hidden'); },
+  closeAdminMemberModal() {
+    document.getElementById('admin-member-modal').classList.add('hidden');
+  },
 
   async saveAdminMemberEdit(e) {
     e.preventDefault();
@@ -2150,14 +2439,20 @@ window.app = {
 
     try {
       await setDoc(doc(db, 'coupons', code), {
-        code, type, value,
+        code,
+        type,
+        value,
         minSpend: Math.max(0, Number(document.getElementById('cp-min').value || 0)),
         maxUses: Math.max(0, Number(document.getElementById('cp-max').value || 0)),
-        usedCount: 0, active: true, createdAt: serverTimestamp()
+        usedCount: 0,
+        active: true,
+        createdAt: serverTimestamp()
       });
       document.getElementById('coupon-form').reset();
       alert(`สร้างโค้ด ${code} เรียบร้อยครับ!`);
-    } catch (err) { alert('สร้างโค้ดไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('สร้างโค้ดไม่สำเร็จ: ' + err.message);
+    }
   },
   async toggleCouponActive(code) {
     const c = state.coupons.find(x => x.id === code);
@@ -2177,7 +2472,9 @@ window.app = {
     try {
       await setDoc(doc(db, 'settings', 'shop'), { categories: [...state.settings.categories, name] }, { merge: true });
       input.value = '';
-    } catch (err) { alert('เพิ่มหมวดหมู่ไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('เพิ่มหมวดหมู่ไม่สำเร็จ: ' + err.message);
+    }
   },
   async renameCategory(idx) {
     const oldName = state.settings.categories[idx];
@@ -2192,7 +2489,9 @@ window.app = {
       for (const p of state.products.filter(p => p.category === oldName)) {
         await updateDoc(doc(db, 'products', p.id), { category: newName });
       }
-    } catch (err) { alert('เปลี่ยนชื่อไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('เปลี่ยนชื่อไม่สำเร็จ: ' + err.message);
+    }
   },
   async deleteCategory(idx) {
     const cats = state.settings.categories;
@@ -2208,7 +2507,9 @@ window.app = {
     try {
       await setDoc(doc(db, 'settings', 'shop'), { categories: next }, { merge: true });
       for (const p of affected) await updateDoc(doc(db, 'products', p.id), { category: fallback });
-    } catch (err) { alert('ลบหมวดหมู่ไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('ลบหมวดหมู่ไม่สำเร็จ: ' + err.message);
+    }
   },
 
   // ---------- สินค้า & ราคาทุน ----------
@@ -2220,7 +2521,9 @@ window.app = {
       state.productImageDraft = compressed;
       document.getElementById('prod-img-preview').innerHTML = `<img src="${compressed}" class="w-full h-full object-cover" alt="">`;
       document.getElementById('prod-remove-img-btn').classList.remove('hidden');
-    } catch { alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ'); }
+    } catch {
+      alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
+    }
   },
   removeProductImage() {
     state.productImageDraft = '';
@@ -2245,11 +2548,19 @@ window.app = {
 
     try {
       let prodId = id;
-      if (id) await updateDoc(doc(db, 'products', id), data);
-      else { const ref = await addDoc(collection(db, 'products'), data); prodId = ref.id; }
-      if (costRaw !== '') await setDoc(doc(db, 'settings', 'costs'), { [prodId]: Number(costRaw) }, { merge: true });
+      if (id) {
+        await updateDoc(doc(db, 'products', id), data);
+      } else {
+        const ref = await addDoc(collection(db, 'products'), data);
+        prodId = ref.id;
+      }
+      if (costRaw !== '') {
+        await setDoc(doc(db, 'settings', 'costs'), { [prodId]: Number(costRaw) }, { merge: true });
+      }
       this.resetProductForm();
-    } catch (err) { alert('บันทึกไม่สำเร็จ: ' + err.message); }
+    } catch (err) {
+      alert('บันทึกไม่สำเร็จ: ' + err.message);
+    }
   },
   editProduct(id) {
     const p = state.products.find(x => x.id === id);
@@ -2262,7 +2573,8 @@ window.app = {
     const catSelect = document.getElementById('prod-category');
     if (![...catSelect.options].some(o => o.value === p.category)) {
       const opt = document.createElement('option');
-      opt.value = p.category; opt.textContent = p.category;
+      opt.value = p.category;
+      opt.textContent = p.category;
       catSelect.appendChild(opt);
     }
     catSelect.value = p.category;
@@ -2319,7 +2631,9 @@ window.app = {
       }
       await setDoc(doc(db, 'settings', 'costs'), costUpdates, { merge: true });
       alert('ลงสินค้าตัวอย่างพร้อมราคาทุนเรียบร้อยครับ!');
-    } catch (err) { alert('เพิ่มไม่ได้: ' + err.message); }
+    } catch (err) {
+      alert('เพิ่มไม่ได้: ' + err.message);
+    }
   },
 
   // ---------- ตั้งค่าร้าน & Discord ----------
@@ -2328,15 +2642,22 @@ window.app = {
     if (!url) return alert('กรุณาวางลิงก์ Discord Webhook URL ก่อนกดทดสอบครับ');
     try {
       const ok = await sendDiscordNotification(url, {
-        shopName: state.settings.shopName, orderCode: 'TEST-001',
-        customerName: 'ทดสอบระบบ', firstName: 'แอดมิน', studentId: '00000',
-        room: 'ม.5/1', contact: 'ทดสอบแจ้งเตือน',
+        shopName: state.settings.shopName,
+        orderCode: 'TEST-001',
+        customerName: 'ทดสอบระบบ',
+        firstName: 'แอดมิน',
+        studentId: '00000',
+        room: 'ม.5/1',
+        contact: 'ทดสอบแจ้งเตือน',
         pickup: state.settings.pickupLocation || 'ห้อง ม.5/1',
         note: 'หากเห็นข้อความนี้แสดงว่าเชื่อมต่อ Discord สำเร็จ 100%!',
-        items: [{ name: 'มาม่าหมูสับ (ทดสอบ)', price: 8, qty: 2 }], total: 16
+        items: [{ name: 'มาม่าหมูสับ (ทดสอบ)', price: 8, qty: 2 }],
+        total: 16
       });
       alert(ok ? 'ส่งข้อความทดสอบเข้า Discord สำเร็จ! เช็กในห้องแชทได้เลยครับ' : 'ส่งไม่สำเร็จ กรุณาเช็กลิงก์ Webhook อีกครั้งครับ');
-    } catch { alert('เชื่อมต่อ Discord ไม่ได้ กรุณาตรวจสอบลิงก์ Webhook ครับ'); }
+    } catch {
+      alert('เชื่อมต่อ Discord ไม่ได้ กรุณาตรวจสอบลิงก์ Webhook ครับ');
+    }
   },
   async saveSettings(e) {
     e.preventDefault();
@@ -2361,6 +2682,155 @@ window.app = {
       }, { merge: true });
 
       alert('บันทึกการตั้งค่าทั้งหมดเรียบร้อยครับ!');
-    } catch (err) { alert('บันทึกไม่ได้: ' + err.message); }
+    } catch (err) {
+      alert('บันทึกไม่ได้: ' + err.message);
+    }
   }
 };
+
+// ---------- เริ่มการทำงาน Real-time Listeners และนาฬิกา ----------
+subscribeDailyStats(state.currentDateKey);
+renderAllCalendars();
+
+setInterval(() => {
+  const nowKey = getBangkokNow().dateKey;
+  if (nowKey !== state.currentDateKey) {
+    subscribeDailyStats(nowKey);
+    renderAllCalendars();
+  }
+  updateLiveAvailabilityUI();
+}, 1000);
+
+onSnapshot(collection(db, 'requests'), (snap) => {
+  state.requests = snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (Number(b.voteCount || 0) - Number(a.voteCount || 0)) || ((b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)));
+  renderRequestsModal();
+  renderAdminRequests();
+  const badge = document.getElementById('request-badge-count');
+  if (badge) {
+    const openCount = state.requests.filter(r => r.status !== 'added').length;
+    badge.textContent = openCount;
+    badge.classList.toggle('hidden', openCount === 0);
+  }
+});
+
+onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
+  if (snap.exists()) {
+    const data = snap.data();
+    state.settings = {
+      ...state.settings,
+      ...data,
+      closedDeliveryDates: Array.isArray(data.closedDeliveryDates) ? data.closedDeliveryDates : [],
+      categories: Array.isArray(data.categories) && data.categories.length > 0
+        ? data.categories
+        : state.settings.categories
+    };
+  }
+  applySettingsToUI();
+  renderCategories();
+  renderAdminCategories();
+});
+
+onSnapshot(collection(db, 'products'), (snap) => {
+  state.products = snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || (a.name || '').localeCompare(b.name || '', 'th'));
+  renderCategories();
+  renderAdminCategories();
+  window.app.renderProducts();
+  renderAdminStock();
+  updateCartBar();
+}, (err) => {
+  document.getElementById('products-grid').innerHTML =
+    `<div class="col-span-full text-center py-10 text-rose-500 text-sm">เชื่อมต่อฐานข้อมูลไม่ได้ (${escapeHtml(err.message)})</div>`;
+});
+
+onAuthStateChanged(auth, (user) => {
+  clearUserListeners();
+  state.user = user && !user.isAnonymous ? user : null;
+  state.isAdmin = !!state.user && state.user.uid === ADMIN_UID;
+  state.userProfile = null;
+  state.productCosts = {};
+  state.orders = [];
+  state.myOrders = [];
+  state.members = [];
+  state.coupons = [];
+  state.discordWebhookUrl = '';
+
+  renderRequestsModal();
+
+  if (!state.user) {
+    updateMemberHeaderUI();
+    renderAllCalendars();
+    return;
+  }
+
+  state.unsubs.integrations = onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
+    state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
+    const input = document.getElementById('set-discord-webhook');
+    if (input) input.value = state.discordWebhookUrl;
+  });
+
+  state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
+    state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+    updateMemberHeaderUI();
+
+    if (state.userProfile && !document.getElementById('profile-view-section').classList.contains('hidden')) {
+      renderProfileView();
+    }
+
+    if (!state.userProfile && !state.isAdmin) {
+      window.app.openProfileModal(true, true);
+    } else if (state.userProfile && state.pendingCheckout) {
+      state.pendingCheckout = false;
+      document.getElementById('profile-modal').classList.add('hidden');
+      window.app.openCheckout();
+    }
+  });
+
+  const myQ = query(collection(db, 'orders'), where('userId', '==', state.user.uid));
+  state.unsubs.myOrders = onSnapshot(myQ, (snap) => {
+    state.myOrders = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .filter(o => !o.isTrashed)
+      .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    renderMyOrders();
+  });
+
+  if (state.isAdmin) {
+    document.getElementById('admin-user-email').textContent = `แอดมิน: ${state.user.email}`;
+
+    state.unsubs.costs = onSnapshot(doc(db, 'settings', 'costs'), (snap) => {
+      state.productCosts = snap.exists() ? snap.data() : {};
+      renderAdminStock();
+      renderAdminDashboard();
+    });
+
+    state.unsubs.coupons = onSnapshot(collection(db, 'coupons'), (snap) => {
+      state.coupons = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+      renderAdminCoupons();
+    });
+
+    const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
+    state.unsubs.orders = onSnapshot(ordQ, (snap) => {
+      state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      autoPurgeExpiredOrders();
+      renderPickingList();
+      window.app.renderAdminOrders();
+      window.app.renderAdminCompleted();
+      renderAdminTrash();
+      renderAdminDashboard();
+      renderAllCalendars();
+    });
+
+    state.unsubs.members = onSnapshot(collection(db, 'users'), (snap) => {
+      state.members = snap.docs
+        .map(d => ({ id: d.id, ...d.data() }))
+        .sort((a, b) => (a.classRoom || '').localeCompare(b.classRoom || '', 'th') || (a.nickname || '').localeCompare(b.nickname || '', 'th'));
+      window.app.renderAdminMembers();
+    });
+  }
+});

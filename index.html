@@ -17,14 +17,14 @@
 
   <!-- แถบด้านบน (Header) -->
   <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-    <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <span class="text-xl">🏪</span>
           <h1 id="header-shop-name" class="font-bold text-base sm:text-lg text-slate-900 truncate">ร้านชำห้อง 5/1</h1>
           <span id="header-status-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">เปิดรับออเดอร์</span>
         </div>
-        <p id="header-cutoff-note" class="text-xs text-slate-500 truncate mt-0.5">สั่งวันนี้ มารับของพรุ่งนี้ที่ห้อง ม.5/1</p>
+        <p id="header-cutoff-note" class="text-xs text-slate-500 truncate mt-0.5">สั่งได้ทุกวัน เลือกรับของที่ห้อง ม.5/1</p>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
         <button id="member-login-btn" onclick="app.openMemberAuth()" class="text-xs font-semibold px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
@@ -46,39 +46,61 @@
     </div>
   </header>
 
-  <!-- หน้าร้าน (Storefront) -->
-  <main id="storefront-view" class="max-w-4xl mx-auto px-4 pt-4">
-    <div class="mb-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
-      <span>📍</span>
-      <span><strong>จุดรับของวันถัดไป:</strong> <span id="storefront-pickup-text">ห้อง ม.5/1 (มารับเองที่ห้อง)</span></span>
+  <!-- หน้าร้าน (Storefront) + ปฏิทินวันจัดส่งด้านขวา -->
+  <main id="storefront-view" class="max-w-6xl mx-auto px-4 pt-4">
+    <!-- แถบแจ้งเตือนหากมีออเดอร์ถูกเลื่อนวันส่ง -->
+    <div id="reschedule-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
+      <span>⚠️ <strong>มีออเดอร์ต้องเลือกวันรับของใหม่!</strong> เนื่องจากวันเดิมงดจัดส่ง</span>
+      <button onclick="app.openMyOrders()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
+        📅 กดเลือกวันใหม่
+      </button>
     </div>
 
-    <div id="storefront-live-bar" class="hidden mb-4 flex flex-wrap items-center gap-2 text-xs">
-      <div id="live-countdown-pill" class="hidden px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 font-medium"></div>
-      <div id="live-quota-pill" class="hidden px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium"></div>
-    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
+      <!-- ฝั่งซ้าย: สินค้า -->
+      <div class="min-w-0">
+        <div class="mb-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
+          <span>📍</span>
+          <span><strong>จุดรับของ:</strong> <span id="storefront-pickup-text">ห้อง ม.5/1 (มารับเองที่ห้อง)</span></span>
+        </div>
 
-    <div id="closed-banner" class="hidden mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
-      <strong id="closed-banner-title">⏸️ ปิดรับออเดอร์ชั่วคราว:</strong>
-      <span id="closed-banner-desc"> ตอนนี้ร้านปิดรอบรับออเดอร์แล้ว สามารถดูรายการสินค้าไว้ก่อนและกลับมาสั่งรอบถัดไปได้เลยครับ</span>
-    </div>
+        <div id="storefront-live-bar" class="hidden mb-4 flex flex-wrap items-center gap-2 text-xs">
+          <div id="live-countdown-pill" class="hidden px-3 py-1.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-800 font-medium"></div>
+          <div id="live-quota-pill" class="hidden px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-medium"></div>
+        </div>
 
-    <div class="space-y-3 mb-5">
-      <div class="flex gap-2">
-        <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา..." oninput="app.renderProducts()"
-          class="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
-        <button onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
-          <span>💡</span>
-          <span class="hidden sm:inline">รีเควสต์ของ</span>
-          <span class="sm:hidden">รีเควสต์</span>
-          <span id="request-badge-count" class="hidden bg-violet-600 text-white text-[10px] px-1.5 py-0.5 rounded-full">0</span>
-        </button>
+        <div id="closed-banner" class="hidden mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
+          <strong id="closed-banner-title">⏸️ ปิดรับออเดอร์ชั่วคราว:</strong>
+          <span id="closed-banner-desc"> ตอนนี้ร้านปิดรอบรับออเดอร์แล้ว สามารถดูรายการสินค้าไว้ก่อนและกลับมาสั่งรอบถัดไปได้เลยครับ</span>
+        </div>
+
+        <div class="space-y-3 mb-5">
+          <div class="flex gap-2">
+            <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา..." oninput="app.renderProducts()"
+              class="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
+            <button onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+              <span>💡</span>
+              <span class="hidden sm:inline">รีเควสต์ของ</span>
+              <span class="sm:hidden">รีเควสต์</span>
+              <span id="request-badge-count" class="hidden bg-violet-600 text-white text-[10px] px-1.5 py-0.5 rounded-full">0</span>
+            </button>
+          </div>
+          <div id="category-tabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
+        </div>
+
+        <div id="products-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+          <div class="col-span-full text-center py-12 text-slate-400 text-sm">กำลังโหลดรายการสินค้า...</div>
+        </div>
       </div>
-      <div id="category-tabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
-    </div>
 
-    <div id="products-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-      <div class="col-span-full text-center py-12 text-slate-400 text-sm">กำลังโหลดรายการสินค้า...</div>
+      <!-- ฝั่งขวา: ปฏิทินวันจัดส่งสำหรับลูกค้า -->
+      <aside class="bg-white rounded-2xl border border-slate-200 p-4 lg:sticky lg:top-20 space-y-2">
+        <div>
+          <h2 class="font-bold text-sm text-slate-900">📅 ปฏิทินวันจัดส่ง</h2>
+          <p class="text-[11px] text-slate-500">สั่งได้ทุกวัน เลือกรับได้ภายใน 7 วัน (หยุดเสาร์-อาทิตย์)</p>
+        </div>
+        <div id="store-calendar-box"></div>
+      </aside>
     </div>
   </main>
 
@@ -253,7 +275,7 @@
         <button id="profile-logout-edit-btn" type="button" onclick="app.logoutMember()" class="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium transition">ออกจากระบบ</button>
       </form>
 
-      <!-- โหมด 3: เปลี่ยนรหัสผ่านเอง (ใหม่!) -->
+      <!-- โหมด 3: เปลี่ยนรหัสผ่านเอง -->
       <div id="profile-password-section" class="hidden space-y-3 text-sm">
         <div id="pw-google-notice" class="hidden bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-2.5 text-xs text-blue-900">
           <p class="font-semibold">บัญชีนี้เข้าสู่ระบบด้วย Google</p>
@@ -339,11 +361,22 @@
           <button type="button" onclick="app.editProfileFromCheckout()" class="text-orange-600 hover:underline font-medium">แก้ไขข้อมูล</button>
         </div>
         <p id="checkout-member-info" class="text-slate-600"></p>
-        <p class="text-amber-700 font-medium pt-1 border-t border-slate-200">📍 มารับของวันถัดไปที่: <span id="checkout-pickup-text">ห้อง ม.5/1</span></p>
+        <p class="text-amber-700 font-medium pt-1 border-t border-slate-200">📍 มารับของที่: <span id="checkout-pickup-text">ห้อง ม.5/1</span></p>
       </div>
 
       <div id="checkout-items" class="space-y-2 text-sm"></div>
 
+      <!-- เลือกวันจัดส่ง (ภายใน 7 วัน) -->
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-slate-800">📅 เลือกวันที่ต้องการรับของ *</span>
+          <span id="checkout-selected-date-label" class="text-xs font-bold text-orange-600">ยังไม่เลือก</span>
+        </div>
+        <p class="text-[11px] text-slate-500">เลือกได้เฉพาะวันเปิดส่งภายใน 1 สัปดาห์นับจากวันนี้</p>
+        <div id="checkout-calendar-box" class="bg-white rounded-xl border p-2.5"></div>
+      </div>
+
+      <!-- โค้ดส่วนลด -->
       <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
         <label class="block text-xs font-semibold text-slate-700">🎟️ โค้ดส่วนลด (ถ้ามี)</label>
         <div class="flex gap-2">
@@ -355,6 +388,7 @@
         <p id="coupon-status" class="hidden text-xs"></p>
       </div>
 
+      <!-- สรุปยอดสุทธิ -->
       <div class="bg-orange-50 p-3.5 rounded-2xl border border-orange-100 space-y-1.5">
         <div id="checkout-subtotal-row" class="hidden flex justify-between text-xs text-slate-600">
           <span>ยอดสินค้า</span>
@@ -401,7 +435,7 @@
     <div class="bg-white w-full max-w-sm rounded-3xl p-6 text-center space-y-4">
       <div class="text-5xl">🎉</div>
       <h3 class="font-bold text-xl text-slate-900">สั่งซื้อเรียบร้อย!</h3>
-      <p id="success-pickup-note" class="text-sm text-slate-600">พรุ่งนี้มารับของที่ห้อง ม.5/1 ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"</p>
+      <p id="success-pickup-note" class="text-sm text-slate-600">มารับของตามวันที่เลือกที่ห้อง ม.5/1 ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"</p>
       <div class="bg-slate-50 border rounded-2xl p-3 text-sm space-y-1">
         <p class="text-xs text-slate-500">รหัสออเดอร์</p>
         <p id="success-order-code" class="font-bold text-lg text-orange-600"></p>
@@ -428,7 +462,7 @@
     </div>
   </div>
 
-  <!-- หน้าต่างแอดมินดู/แก้ไขข้อมูลสมาชิก (ใหม่!) -->
+  <!-- หน้าต่างแอดมินดู/แก้ไขข้อมูลสมาชิก -->
   <div id="admin-member-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl p-6 space-y-4">
       <div class="flex items-center justify-between">
@@ -502,8 +536,8 @@
     </div>
   </div>
 
-  <!-- หน้าหลังบ้าน (Admin Panel) -->
-  <section id="admin-view" class="hidden max-w-4xl mx-auto px-4 pt-4 space-y-4">
+  <!-- หน้าหลังบ้าน (Admin Panel) + ปฏิทินควบคุมวันจัดส่งด้านขวา -->
+  <section id="admin-view" class="hidden max-w-6xl mx-auto px-4 pt-4 space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white p-4 rounded-2xl">
       <div>
         <h2 class="font-bold text-base">🛠️ ระบบจัดการหลังบ้าน</h2>
@@ -515,263 +549,306 @@
       </div>
     </div>
 
-    <!-- แท็บ 10 เมนู (2 แถวๆ ละ 5 ปุ่ม — วาง สำเร็จ ข้างๆ ถังขยะ) -->
-    <div class="grid grid-cols-5 gap-1.5 text-[10px] sm:text-xs font-medium">
-      <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 px-1 rounded-xl bg-orange-500 text-white">📋 จัดของ</button>
-      <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📦 ออเดอร์</button>
-      <button onclick="app.switchAdminTab('completed')" id="tab-btn-completed" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">✅ สำเร็จ</button>
-      <button onclick="app.switchAdminTab('trash')" id="tab-btn-trash" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🗑️ ถังขยะ</button>
-      <button onclick="app.switchAdminTab('stock')" id="tab-btn-stock" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🏷️ สต็อก</button>
+    <div class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
+      <div class="min-w-0 space-y-4">
+        <!-- แท็บ 10 เมนู -->
+        <div class="grid grid-cols-5 gap-1.5 text-[10px] sm:text-xs font-medium">
+          <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 px-1 rounded-xl bg-orange-500 text-white">📋 จัดของ</button>
+          <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📦 ออเดอร์</button>
+          <button onclick="app.switchAdminTab('completed')" id="tab-btn-completed" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">✅ สำเร็จ</button>
+          <button onclick="app.switchAdminTab('trash')" id="tab-btn-trash" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🗑️ ถังขยะ</button>
+          <button onclick="app.switchAdminTab('stock')" id="tab-btn-stock" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🏷️ สต็อก</button>
 
-      <button onclick="app.switchAdminTab('dashboard')" id="tab-btn-dashboard" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📊 กำไร</button>
-      <button onclick="app.switchAdminTab('coupons')" id="tab-btn-coupons" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🎟️ ส่วนลด</button>
-      <button onclick="app.switchAdminTab('requests')" id="tab-btn-requests" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">💡 รีเควสต์</button>
-      <button onclick="app.switchAdminTab('members')" id="tab-btn-members" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">👥 สมาชิก</button>
-      <button onclick="app.switchAdminTab('settings')" id="tab-btn-settings" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">⚙️ ตั้งค่า</button>
-    </div>
-
-    <!-- Tab 1: ใบจัดของ (พร้อมปุ่มเสร็จสิ้นล็อตนี้) -->
-    <div id="admin-tab-picking" class="space-y-3"></div>
-
-    <!-- Tab 2: ออเดอร์ที่ยังไม่เสร็จ -->
-    <div id="admin-tab-orders" class="hidden space-y-3">
-      <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="font-bold text-sm text-slate-900">📦 จัดการออเดอร์ & ตรวจสลิป</h3>
-            <p id="admin-orders-summary" class="text-xs text-slate-500">กำลังโหลด...</p>
-          </div>
-          <input id="admin-orders-search" type="text" placeholder="🔍 ค้นหาชื่อเล่น / ORD- / ห้อง..." oninput="app.renderAdminOrders()"
-            class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-60 outline-none focus:ring-2 focus:ring-orange-400">
+          <button onclick="app.switchAdminTab('dashboard')" id="tab-btn-dashboard" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📊 กำไร</button>
+          <button onclick="app.switchAdminTab('coupons')" id="tab-btn-coupons" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🎟️ ส่วนลด</button>
+          <button onclick="app.switchAdminTab('requests')" id="tab-btn-requests" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">💡 รีเควสต์</button>
+          <button onclick="app.switchAdminTab('members')" id="tab-btn-members" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">👥 สมาชิก</button>
+          <button onclick="app.switchAdminTab('settings')" id="tab-btn-settings" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">⚙️ ตั้งค่า</button>
         </div>
-        <div id="admin-orders-filters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
-      </div>
-      <div id="admin-orders-list" class="space-y-3"></div>
-    </div>
 
-    <!-- Tab 3: รายการที่สำเร็จ (ใหม่! อยู่ข้างถังขยะ รีเซ็ตทุก 30 วัน) -->
-    <div id="admin-tab-completed" class="hidden space-y-3">
-      <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h3 class="font-bold text-sm text-emerald-800">✅ รายการที่สำเร็จแล้ว</h3>
-            <p id="admin-completed-summary" class="text-xs text-slate-500">เก็บประวัติไว้ 30 วัน แล้วรีเซ็ตอัตโนมัติ</p>
+        <!-- Tab 1: ใบจัดของ -->
+        <div id="admin-tab-picking" class="space-y-3"></div>
+
+        <!-- Tab 2: ออเดอร์แยกตามวันจัดส่ง -->
+        <div id="admin-tab-orders" class="hidden space-y-3">
+          <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-sm text-slate-900">📦 จัดการออเดอร์ & ตรวจสลิป</h3>
+                <p id="admin-orders-summary" class="text-xs text-slate-500">กำลังโหลด...</p>
+              </div>
+              <input id="admin-orders-search" type="text" placeholder="🔍 ค้นหาชื่อเล่น / ORD- / ห้อง..." oninput="app.renderAdminOrders()"
+                class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-60 outline-none focus:ring-2 focus:ring-orange-400">
+            </div>
+            <div id="admin-orders-filters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+            <!-- แถบเลือกวันจัดส่ง (ขึ้นเฉพาะวันที่มีออเดอร์ต้องส่ง) -->
+            <div id="admin-orders-dates" class="flex gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100"></div>
+            <!-- ปุ่มยกเลิกส่งของทั้งวัน (กรณีโรงเรียนหยุดกะทันหัน) -->
+            <div id="admin-date-cancel-bar" class="hidden flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
+              <span id="admin-date-cancel-text" class="text-rose-800 font-medium"></span>
+              <button type="button" onclick="app.cancelSelectedDeliveryDate()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0">
+                🚫 งดส่งวันนี้ (ให้ลูกค้าเลือกวันใหม่)
+              </button>
+            </div>
           </div>
-          <div class="flex items-center gap-2 w-full sm:w-auto">
-            <input id="admin-completed-search" type="text" placeholder="🔍 ค้นหาชื่อ / ล็อต / ORD-..." oninput="app.renderAdminCompleted()"
-              class="flex-1 sm:w-52 px-3 py-1.5 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-emerald-400">
-            <button onclick="app.clearAllCompleted()" class="shrink-0 text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-medium">
-              ล้างทั้งหมด
+          <div id="admin-orders-list" class="space-y-3"></div>
+        </div>
+
+        <!-- Tab 3: รายการที่สำเร็จ (รีเซ็ตทุก 30 วัน) -->
+        <div id="admin-tab-completed" class="hidden space-y-3">
+          <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="font-bold text-sm text-emerald-800">✅ รายการที่สำเร็จแล้ว</h3>
+                <p id="admin-completed-summary" class="text-xs text-slate-500">เก็บประวัติไว้ 30 วัน แล้วรีเซ็ตอัตโนมัติ</p>
+              </div>
+              <div class="flex items-center gap-2 w-full sm:w-auto">
+                <input id="admin-completed-search" type="text" placeholder="🔍 ค้นหาชื่อ / ล็อต / ORD-..." oninput="app.renderAdminCompleted()"
+                  class="flex-1 sm:w-52 px-3 py-1.5 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-emerald-400">
+                <button onclick="app.clearAllCompleted()" class="shrink-0 text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 font-medium">
+                  ล้างทั้งหมด
+                </button>
+              </div>
+            </div>
+          </div>
+          <div id="admin-completed-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Tab 4: ถังขยะ (รีเซ็ตทุก 30 วัน) -->
+        <div id="admin-tab-trash" class="hidden space-y-3">
+          <div class="bg-white p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-sm text-rose-700">🗑️ ถังขยะออเดอร์</h3>
+              <p id="admin-trash-summary" class="text-xs text-slate-500">รายการที่ลบจะถูกเก็บไว้ 30 วันก่อนลบถาวรอัตโนมัติ</p>
+            </div>
+            <button onclick="app.emptyTrash()" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-medium">
+              🧹 ล้างถังขยะทั้งหมด
             </button>
           </div>
+          <div id="admin-trash-list" class="space-y-2.5"></div>
         </div>
-      </div>
-      <div id="admin-completed-list" class="space-y-2.5"></div>
-    </div>
 
-    <!-- Tab 4: ถังขยะ (ใหม่! รีเซ็ตทุก 30 วัน) -->
-    <div id="admin-tab-trash" class="hidden space-y-3">
-      <div class="bg-white p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="font-bold text-sm text-rose-700">🗑️ ถังขยะออเดอร์</h3>
-          <p id="admin-trash-summary" class="text-xs text-slate-500">รายการที่ลบจะถูกเก็บไว้ 30 วันก่อนลบถาวรอัตโนมัติ</p>
-        </div>
-        <button onclick="app.emptyTrash()" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-medium">
-          🧹 ล้างถังขยะทั้งหมด
-        </button>
-      </div>
-      <div id="admin-trash-list" class="space-y-2.5"></div>
-    </div>
+        <!-- Tab 5: สต็อก & หมวดหมู่ -->
+        <div id="admin-tab-stock" class="hidden space-y-4">
+          <div class="bg-white p-4 rounded-2xl border space-y-3">
+            <h3 class="font-bold text-sm">📂 จัดการประเภทสินค้า (หมวดหมู่)</h3>
+            <div id="admin-category-list" class="flex flex-wrap gap-2"></div>
+            <form onsubmit="app.addCategory(event)" class="flex gap-2">
+              <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, ลูกอม..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+              <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium shrink-0">+ เพิ่มหมวด</button>
+            </form>
+          </div>
 
-    <!-- Tab 5: สต็อก & หมวดหมู่ -->
-    <div id="admin-tab-stock" class="hidden space-y-4">
-      <div class="bg-white p-4 rounded-2xl border space-y-3">
-        <h3 class="font-bold text-sm">📂 จัดการประเภทสินค้า (หมวดหมู่)</h3>
-        <div id="admin-category-list" class="flex flex-wrap gap-2"></div>
-        <form onsubmit="app.addCategory(event)" class="flex gap-2">
-          <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, ลูกอม..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
-          <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium shrink-0">+ เพิ่มหมวด</button>
-        </form>
-      </div>
+          <div class="bg-white p-4 rounded-2xl border space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 id="product-form-title" class="font-bold text-sm">➕ เพิ่มสินค้าใหม่</h3>
+              <button onclick="app.seedSampleProducts()" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
+                ✨ ลงสินค้าตัวอย่าง
+              </button>
+            </div>
+            <form id="product-form" onsubmit="app.saveProduct(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
+              <input id="prod-id" type="hidden">
+              <input id="prod-name" required placeholder="ชื่อสินค้า เช่น มาม่าหมูสับ" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
+              <select id="prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
+              <select id="prod-badge" class="px-3 py-2 rounded-xl border bg-white">
+                <option value="">ไม่มีป้ายกำกับ</option>
+                <option value="🔥 ขายดี">🔥 ขายดี</option>
+                <option value="✨ มาใหม่">✨ มาใหม่</option>
+                <option value="⭐ แนะนำ">⭐ แนะนำ</option>
+                <option value="💸 ราคาพิเศษ">💸 ราคาพิเศษ</option>
+              </select>
+              <input id="prod-price" type="number" min="1" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
+              <input id="prod-cost" type="number" min="0" step="0.25" placeholder="ราคาทุน (เห็นเฉพาะคุณ)" class="px-3 py-2 rounded-xl border bg-emerald-50/40 border-emerald-200">
+              <input id="prod-stock" type="number" min="0" required placeholder="จำนวนสต็อก" class="px-3 py-2 rounded-xl border">
+              <input id="prod-icon" placeholder="อีโมจิ (🍜) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
 
-      <div class="bg-white p-4 rounded-2xl border space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 id="product-form-title" class="font-bold text-sm">➕ เพิ่มสินค้าใหม่</h3>
-          <button onclick="app.seedSampleProducts()" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100">
-            ✨ ลงสินค้าตัวอย่าง
-          </button>
-        </div>
-        <form id="product-form" onsubmit="app.saveProduct(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
-          <input id="prod-id" type="hidden">
-          <input id="prod-name" required placeholder="ชื่อสินค้า เช่น มาม่าหมูสับ" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
-          <select id="prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
-          <select id="prod-badge" class="px-3 py-2 rounded-xl border bg-white">
-            <option value="">ไม่มีป้ายกำกับ</option>
-            <option value="🔥 ขายดี">🔥 ขายดี</option>
-            <option value="✨ มาใหม่">✨ มาใหม่</option>
-            <option value="⭐ แนะนำ">⭐ แนะนำ</option>
-            <option value="💸 ราคาพิเศษ">💸 ราคาพิเศษ</option>
-          </select>
-          <input id="prod-price" type="number" min="1" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
-          <input id="prod-cost" type="number" min="0" step="0.25" placeholder="ราคาทุน (เห็นเฉพาะคุณ)" class="px-3 py-2 rounded-xl border bg-emerald-50/40 border-emerald-200">
-          <input id="prod-stock" type="number" min="0" required placeholder="จำนวนสต็อก" class="px-3 py-2 rounded-xl border">
-          <input id="prod-icon" placeholder="อีโมจิ (🍜) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
-
-          <div class="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 flex items-center gap-3">
-            <div id="prod-img-preview" class="w-16 h-16 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
-            <div class="min-w-0 flex-1 space-y-1">
-              <p class="text-xs font-medium text-slate-700">รูปสินค้าจริง (ถ่ายหรือเลือกจากเครื่องได้เลย)</p>
-              <div class="flex flex-wrap items-center gap-2">
-                <label for="prod-img-input" class="inline-block px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer transition">เลือกรูปสินค้า</label>
-                <button id="prod-remove-img-btn" type="button" onclick="app.removeProductImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-medium hover:bg-rose-100">ลบรูป</button>
+              <div class="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 flex items-center gap-3">
+                <div id="prod-img-preview" class="w-16 h-16 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
+                <div class="min-w-0 flex-1 space-y-1">
+                  <p class="text-xs font-medium text-slate-700">รูปสินค้าจริง (ถ่ายหรือเลือกจากเครื่องได้เลย)</p>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <label for="prod-img-input" class="inline-block px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer transition">เลือกรูปสินค้า</label>
+                    <button id="prod-remove-img-btn" type="button" onclick="app.removeProductImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-medium hover:bg-rose-100">ลบรูป</button>
+                  </div>
+                  <input id="prod-img-input" type="file" accept="image/*" class="hidden" onchange="app.handleProductImageSelect(event)">
+                </div>
               </div>
-              <input id="prod-img-input" type="file" accept="image/*" class="hidden" onchange="app.handleProductImageSelect(event)">
+
+              <div class="col-span-full flex gap-2">
+                <button type="submit" class="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-medium text-sm">บันทึกสินค้า</button>
+                <button type="button" onclick="app.resetProductForm()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm">ล้างฟอร์ม</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="admin-stock-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Tab 6: Dashboard ยอดขาย & กำไรสุทธิ -->
+        <div id="admin-tab-dashboard" class="hidden space-y-3"></div>
+
+        <!-- Tab 7: จัดการโค้ดส่วนลด -->
+        <div id="admin-tab-coupons" class="hidden space-y-4">
+          <div class="bg-white p-4 rounded-2xl border space-y-3">
+            <h3 class="font-bold text-sm">🎟️ สร้างโค้ดส่วนลดใหม่</h3>
+            <form id="coupon-form" onsubmit="app.saveCoupon(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
+              <input id="cp-code" required maxlength="20" placeholder="รหัสโค้ด เช่น OPEN5" class="px-3 py-2 rounded-xl border uppercase font-semibold">
+              <select id="cp-type" class="px-3 py-2 rounded-xl border bg-white">
+                <option value="fixed">ลดเป็นบาท (฿)</option>
+                <option value="percent">ลดเป็นเปอร์เซ็นต์ (%)</option>
+              </select>
+              <input id="cp-value" type="number" min="1" required placeholder="มูลค่าที่ลด (บาท หรือ %)" class="px-3 py-2 rounded-xl border">
+              <input id="cp-min" type="number" min="0" value="0" placeholder="ยอดขั้นต่ำ (0 = ไม่มีขั้นต่ำ)" class="px-3 py-2 rounded-xl border">
+              <input id="cp-max" type="number" min="0" value="0" placeholder="จำกัดสิทธิ์ (0 = ไม่จำกัด)" class="px-3 py-2 rounded-xl border">
+              <button type="submit" class="col-span-2 sm:col-span-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold transition">+ สร้างโค้ด</button>
+            </form>
+            <p class="text-[11px] text-slate-400">* ช่องยอดขั้นต่ำและจำกัดจำนวนสิทธิ์ ใส่ 0 หากไม่ต้องการจำกัด</p>
+          </div>
+          <div id="admin-coupons-list" class="space-y-2"></div>
+        </div>
+
+        <!-- Tab 8: รีเควสต์จากเพื่อน -->
+        <div id="admin-tab-requests" class="hidden space-y-3">
+          <div class="bg-white p-4 rounded-2xl border">
+            <h3 class="font-bold text-sm">💡 รายการของที่เพื่อนรีเควสต์ (เรียงตามคะแนนโหวต)</h3>
+            <p class="text-xs text-slate-500 mt-0.5">กดเปลี่ยนสถานะเพื่ออัปเดตให้เพื่อนเห็นหน้าร้าน หรือลบรายการที่เสร็จแล้ว</p>
+          </div>
+          <div id="admin-requests-list" class="space-y-2.5"></div>
+        </div>
+
+        <!-- Tab 9: สมาชิก -->
+        <div id="admin-tab-members" class="hidden space-y-3">
+          <div class="bg-white p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-sm">👥 รายชื่อสมาชิกนักเรียน</h3>
+              <p id="admin-members-count" class="text-xs text-slate-500">ทั้งหมด 0 คน</p>
             </div>
+            <input id="admin-members-search" type="text" placeholder="🔍 ค้นหาชื่อ / ห้อง / รหัส..." oninput="app.renderAdminMembers()"
+              class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-56 outline-none focus:ring-2 focus:ring-orange-400">
           </div>
+          <div id="admin-members-list" class="space-y-2"></div>
+        </div>
 
-          <div class="col-span-full flex gap-2">
-            <button type="submit" class="px-5 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-medium text-sm">บันทึกสินค้า</button>
-            <button type="button" onclick="app.resetProductForm()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm">ล้างฟอร์ม</button>
-          </div>
-        </form>
+        <!-- Tab 10: ตั้งค่าร้าน -->
+        <div id="admin-tab-settings" class="hidden bg-white p-5 rounded-2xl border space-y-4">
+          <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, ตัดรอบอัตโนมัติ, โควตา & แจ้งเตือน</h3>
+          <form onsubmit="app.saveSettings(event)" class="space-y-4 text-sm">
+            <div class="space-y-3">
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อร้าน</label>
+                <input id="set-shop-name" required class="w-full px-3 py-2 rounded-xl border">
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">สถานที่รับของ (จุดเดียว)</label>
+                  <input id="set-pickup-location" required placeholder="เช่น ห้อง ม.5/1 (มารับเองที่ห้อง)" class="w-full px-3 py-2 rounded-xl border">
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">รหัสลับสมัครสมาชิก (เว้นว่างถ้าไม่ใช้)</label>
+                  <input id="set-invite-code" placeholder="เช่น PRY501" class="w-full px-3 py-2 rounded-xl border uppercase">
+                </div>
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">เบอร์พร้อมเพย์ (10 หลัก) หรือ เลขบัตร (13 หลัก)</label>
+                  <input id="set-promptpay-id" required placeholder="เช่น 0812345678" class="w-full px-3 py-2 rounded-xl border">
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อบัญชีที่แสดงให้เพื่อนตรวจสอบ</label>
+                  <input id="set-promptpay-name" required placeholder="เช่น นายสมชาย ใจดี" class="w-full px-3 py-2 rounded-xl border">
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">ข้อความแจ้งเวลาตัดรอบ / กติกาหน้าร้าน</label>
+                <input id="set-cutoff-note" placeholder="เช่น สั่งได้ทุกวัน เลือกรับของที่ห้อง ม.5/1" class="w-full px-3 py-2 rounded-xl border">
+              </div>
+              <label class="flex items-center gap-2 pt-1 cursor-pointer">
+                <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">
+                <span class="font-medium">สวิตช์หลักเปิดร้าน (เอาติ๊กออกเพื่อปิดร้านทันทีไม่สนเวลา)</span>
+              </label>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="set-auto-cutoff" type="checkbox" class="w-4 h-4 accent-blue-600">
+                <span class="font-bold text-blue-900">⏰ เปิดระบบตัดรอบอัตโนมัติ (ตามเวลาไทย)</span>
+              </label>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-blue-800 mb-1">เวลาเปิดรับรอบใหม่</label>
+                  <input id="set-open-time" type="time" value="06:00" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-blue-800 mb-1">เวลาตัดรอบปิดรับ</label>
+                  <input id="set-cutoff-time" type="time" value="21:00" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+              <div>
+                <p class="font-bold text-emerald-900">🎒 จำกัดโควตาต่อวัน (กันหิ้วไปโรงเรียนไม่ไหว)</p>
+                <p class="text-xs text-emerald-700">ใส่เลข 0 หากไม่ต้องการจำกัด</p>
+              </div>
+              <div class="grid grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-medium text-emerald-800 mb-1">รับสูงสุด (บิล / วัน)</label>
+                  <input id="set-daily-order-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+                <div>
+                  <label class="block text-xs font-medium text-emerald-800 mb-1">รับสูงสุด (ชิ้นรวม / วัน)</label>
+                  <input id="set-daily-item-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+              </div>
+            </div>
+
+            <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+              <div>
+                <p class="font-bold text-indigo-900">🔔 แจ้งเตือนออเดอร์ใหม่เข้า Discord</p>
+                <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันทีที่มีคนสั่ง</p>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input id="set-discord-webhook" type="url" placeholder="https://discord.com/api/webhooks/..." class="flex-1 px-3 py-2 rounded-xl border bg-white text-xs">
+                <button type="button" onclick="app.testDiscordWebhook()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0">ทดสอบส่ง</button>
+              </div>
+            </div>
+
+            <button type="submit" class="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium">บันทึกการตั้งค่าทั้งหมด</button>
+          </form>
+        </div>
       </div>
 
-      <div id="admin-stock-list" class="space-y-2"></div>
-    </div>
-
-    <!-- Tab 6: Dashboard ยอดขาย & กำไรสุทธิ -->
-    <div id="admin-tab-dashboard" class="hidden space-y-3"></div>
-
-    <!-- Tab 7: จัดการโค้ดส่วนลด -->
-    <div id="admin-tab-coupons" class="hidden space-y-4">
-      <div class="bg-white p-4 rounded-2xl border space-y-3">
-        <h3 class="font-bold text-sm">🎟️ สร้างโค้ดส่วนลดใหม่</h3>
-        <form id="coupon-form" onsubmit="app.saveCoupon(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
-          <input id="cp-code" required maxlength="20" placeholder="รหัสโค้ด เช่น OPEN5" class="px-3 py-2 rounded-xl border uppercase font-semibold">
-          <select id="cp-type" class="px-3 py-2 rounded-xl border bg-white">
-            <option value="fixed">ลดเป็นบาท (฿)</option>
-            <option value="percent">ลดเป็นเปอร์เซ็นต์ (%)</option>
-          </select>
-          <input id="cp-value" type="number" min="1" required placeholder="มูลค่าที่ลด (บาท หรือ %)" class="px-3 py-2 rounded-xl border">
-          <input id="cp-min" type="number" min="0" value="0" placeholder="ยอดขั้นต่ำ (0 = ไม่มีขั้นต่ำ)" class="px-3 py-2 rounded-xl border">
-          <input id="cp-max" type="number" min="0" value="0" placeholder="จำกัดสิทธิ์ (0 = ไม่จำกัด)" class="px-3 py-2 rounded-xl border">
-          <button type="submit" class="col-span-2 sm:col-span-1 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold transition">+ สร้างโค้ด</button>
-        </form>
-        <p class="text-[11px] text-slate-400">* ช่องยอดขั้นต่ำและจำกัดจำนวนสิทธิ์ ใส่ 0 หากไม่ต้องการจำกัด</p>
-      </div>
-      <div id="admin-coupons-list" class="space-y-2"></div>
-    </div>
-
-    <!-- Tab 8: รีเควสต์จากเพื่อน -->
-    <div id="admin-tab-requests" class="hidden space-y-3">
-      <div class="bg-white p-4 rounded-2xl border">
-        <h3 class="font-bold text-sm">💡 รายการของที่เพื่อนรีเควสต์ (เรียงตามคะแนนโหวต)</h3>
-        <p class="text-xs text-slate-500 mt-0.5">กดเปลี่ยนสถานะเพื่ออัปเดตให้เพื่อนเห็นหน้าร้าน หรือลบรายการที่เสร็จแล้ว</p>
-      </div>
-      <div id="admin-requests-list" class="space-y-2.5"></div>
-    </div>
-
-    <!-- Tab 9: สมาชิก -->
-    <div id="admin-tab-members" class="hidden space-y-3">
-      <div class="bg-white p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
+      <!-- ปฏิทินด้านขวาของ Admin: กดวันที่เพื่อเปิด/ปิดรับส่ง -->
+      <aside class="bg-white rounded-2xl border border-slate-200 p-4 lg:sticky lg:top-20 space-y-2">
         <div>
-          <h3 class="font-bold text-sm">👥 รายชื่อสมาชิกนักเรียน</h3>
-          <p id="admin-members-count" class="text-xs text-slate-500">ทั้งหมด 0 คน</p>
+          <h3 class="font-bold text-sm text-slate-900">📅 กำหนดวันจัดส่ง (Admin)</h3>
+          <p class="text-[11px] text-slate-500">คลิกวันจันทร์–ศุกร์ เพื่อเปิด/งดจัดส่ง (ตัวเลขสีส้ม = จำนวนบิลวันนั้น)</p>
         </div>
-        <input id="admin-members-search" type="text" placeholder="🔍 ค้นหาชื่อ / ห้อง / รหัส..." oninput="app.renderAdminMembers()"
-          class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-56 outline-none focus:ring-2 focus:ring-orange-400">
-      </div>
-      <div id="admin-members-list" class="space-y-2"></div>
-    </div>
-
-    <!-- Tab 10: ตั้งค่าร้าน -->
-    <div id="admin-tab-settings" class="hidden bg-white p-5 rounded-2xl border space-y-4">
-      <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, ตัดรอบอัตโนมัติ, โควตา & แจ้งเตือน</h3>
-      <form onsubmit="app.saveSettings(event)" class="space-y-4 text-sm">
-        <div class="space-y-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อร้าน</label>
-            <input id="set-shop-name" required class="w-full px-3 py-2 rounded-xl border">
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">สถานที่รับของ (จุดเดียว)</label>
-              <input id="set-pickup-location" required placeholder="เช่น ห้อง ม.5/1 (มารับเองที่ห้อง)" class="w-full px-3 py-2 rounded-xl border">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">รหัสลับสมัครสมาชิก (เว้นว่างถ้าไม่ใช้)</label>
-              <input id="set-invite-code" placeholder="เช่น PRY501" class="w-full px-3 py-2 rounded-xl border uppercase">
-            </div>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">เบอร์พร้อมเพย์ (10 หลัก) หรือ เลขบัตร (13 หลัก)</label>
-              <input id="set-promptpay-id" required placeholder="เช่น 0812345678" class="w-full px-3 py-2 rounded-xl border">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อบัญชีที่แสดงให้เพื่อนตรวจสอบ</label>
-              <input id="set-promptpay-name" required placeholder="เช่น นายสมชาย ใจดี" class="w-full px-3 py-2 rounded-xl border">
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">ข้อความแจ้งเวลาตัดรอบ / กติกาหน้าร้าน</label>
-            <input id="set-cutoff-note" placeholder="เช่น ปิดรับ 21.00 น. มารับพรุ่งนี้ที่ห้อง ม.5/1" class="w-full px-3 py-2 rounded-xl border">
-          </div>
-          <label class="flex items-center gap-2 pt-1 cursor-pointer">
-            <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">
-            <span class="font-medium">สวิตช์หลักเปิดร้าน (เอาติ๊กออกเพื่อปิดร้านทันทีไม่สนเวลา)</span>
-          </label>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
-          <label class="flex items-center gap-2 cursor-pointer">
-            <input id="set-auto-cutoff" type="checkbox" class="w-4 h-4 accent-blue-600">
-            <span class="font-bold text-blue-900">⏰ เปิดระบบตัดรอบอัตโนมัติ (ตามเวลาไทย)</span>
-          </label>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-blue-800 mb-1">เวลาเปิดรับรอบใหม่</label>
-              <input id="set-open-time" type="time" value="06:00" class="w-full px-3 py-2 rounded-xl border bg-white">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-blue-800 mb-1">เวลาตัดรอบปิดรับ</label>
-              <input id="set-cutoff-time" type="time" value="21:00" class="w-full px-3 py-2 rounded-xl border bg-white">
-            </div>
-          </div>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
-          <div>
-            <p class="font-bold text-emerald-900">🎒 จำกัดโควตาต่อวัน (กันหิ้วไปโรงเรียนไม่ไหว)</p>
-            <p class="text-xs text-emerald-700">ใส่เลข 0 หากไม่ต้องการจำกัด</p>
-          </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-emerald-800 mb-1">รับสูงสุด (บิล / วัน)</label>
-              <input id="set-daily-order-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-emerald-800 mb-1">รับสูงสุด (ชิ้นรวม / วัน)</label>
-              <input id="set-daily-item-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
-            </div>
-          </div>
-        </div>
-
-        <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
-          <div>
-            <p class="font-bold text-indigo-900">🔔 แจ้งเตือนออเดอร์ใหม่เข้า Discord</p>
-            <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันทีที่มีคนสั่ง</p>
-          </div>
-          <div class="flex flex-col sm:flex-row gap-2">
-            <input id="set-discord-webhook" type="url" placeholder="https://discord.com/api/webhooks/..." class="flex-1 px-3 py-2 rounded-xl border bg-white text-xs">
-            <button type="button" onclick="app.testDiscordWebhook()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shrink-0">ทดสอบส่ง</button>
-          </div>
-        </div>
-
-        <button type="submit" class="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-medium">บันทึกการตั้งค่าทั้งหมด</button>
-      </form>
+        <div id="admin-calendar-box"></div>
+      </aside>
     </div>
   </section>
+
+  <!-- Modal เลือกวันจัดส่งใหม่ (กรณีวันเดิมงดส่ง) -->
+  <div id="reschedule-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base text-slate-900">📅 เลือกวันรับของใหม่</h3>
+          <p id="reschedule-order-info" class="text-xs text-slate-500"></p>
+        </div>
+        <button onclick="app.closeRescheduleModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+      <div class="flex justify-between items-center bg-orange-50 px-3 py-2 rounded-xl text-xs">
+        <span class="text-slate-600">วันที่เลือกใหม่ (ภายใน 7 วัน):</span>
+        <span id="reschedule-selected-label" class="font-bold text-orange-600">-</span>
+      </div>
+      <div id="reschedule-calendar-box" class="border rounded-2xl p-3"></div>
+      <button onclick="app.confirmReschedule()" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition">
+        ยืนยันวันรับของใหม่
+      </button>
+    </div>
+  </div>
 
   <!-- Modal ดูรูปสลิปขยายใหญ่ -->
   <div id="slip-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
