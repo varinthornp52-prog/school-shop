@@ -4,7 +4,11 @@ import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
   signInWithPopup,
-  signOut
+  signOut,
+  updatePassword,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
+  sendPasswordResetEmail
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   collection, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc,
@@ -17,6 +21,8 @@ import {
 } from "./utils.js";
 
 const googleProvider = new GoogleAuthProvider();
+const RETENTION_DAYS = 30;
+const RETENTION_MS = RETENTION_DAYS * 86400 * 1000;
 
 const state = {
   user: null,
@@ -26,8 +32,10 @@ const state = {
   pendingCheckout: false,
   avatarDraft: undefined,
   productImageDraft: undefined,
+  editingMemberEmail: '',
+  purgedIds: new Set(),
   products: [],
-  productCosts: {}, // { productId: costPrice } โหลดเฉพาะแอดมิน
+  productCosts: {},
   orders: [],
   myOrders: [],
   members: [],
@@ -40,7 +48,7 @@ const state = {
   slipBase64: '',
   adminTab: 'picking',
   orderFilter: 'all',
-  dashboardPeriod: '7d', // 'today' | '7d' | '30d' | 'all'
+  dashboardPeriod: '7d',
   currentDateKey: getBangkokNow().dateKey,
   dailyStats: { orderCount: 0, itemCount: 0 },
   discordWebhookUrl: '',
@@ -94,6 +102,32 @@ function dateKeyDiffDays(todayKey, targetKey) {
   const a = new Date(todayKey + 'T00:00:00Z');
   const b = new Date(targetKey + 'T00:00:00Z');
   return Math.round((a - b) / 86400000);
+}
+
+function getDaysRemaining(timestampMs) {
+  if (!timestampMs) return RETENTION_DAYS;
+  const elapsedDays = Math.floor((Date.now() - timestampMs) / 86400000);
+  return Math.max(0, RETENTION_DAYS - elapsedDays);
+}
+
+// ลบรายการในถังขยะและหมวดสำเร็จที่อายุครบ 30 วันอัตโนมัติ (ทำงานเมื่อแอดมินเปิดระบบ)
+async function autoPurgeExpiredOrders() {
+  if (!state.isAdmin) return;
+  const now = Date.now();
+  const expired = state.orders.filter(o => {
+    if (state.purgedIds.has(o.id)) return false;
+    if (o.isTrashed && o.trashedAtMs && (now - o.trashedAtMs >= RETENTION_MS)) return true;
+    if (!o.isTrashed && o.status === 'delivered') {
+      const doneMs = o.completedAtMs || o.createdAt?.toMillis?.();
+      if (doneMs && (now - doneMs >= RETENTION_MS)) return true;
+    }
+    return false;
+  });
+
+  for (const o of expired) {
+    state.purgedIds.add(o.id);
+    try { await deleteDoc(doc(db, 'orders', o.id)); } catch {}
+  }
 }
 
 // ตรวจสอบสถานะเปิด-ปิดร้านรวมทั้งหมด
@@ -294,7 +328,6 @@ function calculateCouponDiscount(coupon, subtotal) {
   return Math.min(subtotal, Math.max(0, raw));
 }
 
-// เริ่มฟังโควตารายวัน + รายการรีเควสต์จากเพื่อน
 subscribeDailyStats(state.currentDateKey);
 
 onSnapshot(collection(db, 'requests'), (snap) => {
@@ -358,6 +391,7 @@ onAuthStateChanged(auth, (user) => {
   state.unsubs.myOrders = onSnapshot(myQ, (snap) => {
     state.myOrders = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
+      .filter(o => !o.isTrashed)
       .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
     renderMyOrders();
   });
@@ -365,14 +399,12 @@ onAuthStateChanged(auth, (user) => {
   if (state.isAdmin) {
     document.getElementById('admin-user-email').textContent = `แอดมิน: ${state.user.email}`;
 
-    // โหลดราคาทุนสินค้า (เฉพาะแอดมิน)
     state.unsubs.costs = onSnapshot(doc(db, 'settings', 'costs'), (snap) => {
       state.productCosts = snap.exists() ? snap.data() : {};
       renderAdminStock();
       renderAdminDashboard();
     });
 
-    // โหลดโค้ดส่วนลดทั้งหมด
     state.unsubs.coupons = onSnapshot(collection(db, 'coupons'), (snap) => {
       state.coupons = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
@@ -383,8 +415,11 @@ onAuthStateChanged(auth, (user) => {
     const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
     state.unsubs.orders = onSnapshot(ordQ, (snap) => {
       state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      autoPurgeExpiredOrders();
       renderPickingList();
       window.app.renderAdminOrders();
+      window.app.renderAdminCompleted();
+      renderAdminTrash();
       renderAdminDashboard();
     });
 
@@ -397,7 +432,6 @@ onAuthStateChanged(auth, (user) => {
   }
 });
 
-// ฟังค่าตั้งค่าร้าน
 onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   if (snap.exists()) {
     const data = snap.data();
@@ -414,7 +448,6 @@ onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   renderAdminCategories();
 });
 
-// ฟังรายการสินค้า
 onSnapshot(collection(db, 'products'), (snap) => {
   state.products = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
@@ -560,7 +593,7 @@ function updateCartBar() {
   }
 }
 
-// ---------- รีเควสต์ของที่อยากกิน (ฝั่งลูกค้า & แอดมิน) ----------
+// ---------- รีเควสต์ของที่อยากกิน ----------
 const reqStatusMap = {
   open: { label: 'รอพิจารณา', cls: 'bg-slate-100 text-slate-600' },
   planned: { label: '🔥 กำลังหามาลง', cls: 'bg-amber-100 text-amber-800' },
@@ -649,11 +682,8 @@ function refreshCheckoutSummary() {
   let discount = 0;
   if (state.appliedCoupon) {
     const minSpend = Number(state.appliedCoupon.minSpend || 0);
-    if (subtotal < minSpend) {
-      state.appliedCoupon = null;
-    } else {
-      discount = calculateCouponDiscount(state.appliedCoupon, subtotal);
-    }
+    if (subtotal < minSpend) state.appliedCoupon = null;
+    else discount = calculateCouponDiscount(state.appliedCoupon, subtotal);
   }
   const finalTotal = Math.max(0, subtotal - discount);
 
@@ -743,19 +773,24 @@ function renderMyOrders() {
   }).join('');
 }
 
-// ---------- แสดงผลหลังบ้าน ----------
+// ---------- แสดงผลหลังบ้าน: ใบจัดของ (พร้อมปุ่มเสร็จสิ้นล็อตนี้) ----------
 function renderPickingList() {
   const box = document.getElementById('admin-tab-picking');
-  const activeOrders = state.orders.filter(o => o.status === 'pending' || o.status === 'confirmed');
+  if (!box) return;
+  const activeOrders = state.orders.filter(o => !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
+  const confirmedOrders = activeOrders.filter(o => o.status === 'confirmed');
+  const pendingOrders = activeOrders.filter(o => o.status === 'pending');
   const packedCount = activeOrders.filter(o => o.packed).length;
+
   const totals = {};
-  let sumMoney = 0;
+  let confirmedMoney = 0;
+  confirmedOrders.forEach(o => { confirmedMoney += Number(o.total || 0); });
   activeOrders.forEach(o => {
-    sumMoney += Number(o.total || 0);
     (o.items || []).forEach(it => {
       totals[it.name] = (totals[it.name] || 0) + Number(it.qty || 0);
     });
   });
+
   const todayKey = 'picked_' + state.currentDateKey;
   const pickedMap = JSON.parse(localStorage.getItem(todayKey) || '{}');
   const entries = Object.entries(totals).sort((a, b) => b[1] - a[1]);
@@ -763,20 +798,37 @@ function renderPickingList() {
   box.innerHTML = `
     <div class="grid grid-cols-3 gap-2.5">
       <div class="bg-white p-3.5 rounded-2xl border">
-        <p class="text-[11px] text-slate-500">รอส่งมอบ</p>
-        <p class="text-xl sm:text-2xl font-bold text-slate-900">${activeOrders.length} <span class="text-xs font-normal">บิล</span></p>
+        <p class="text-[11px] text-slate-500">ล็อตนี้ (ยืนยัน/รอตรวจ)</p>
+        <p class="text-xl sm:text-2xl font-bold text-slate-900">
+          <span class="text-blue-600">${confirmedOrders.length}</span>
+          <span class="text-sm text-slate-400">/</span>
+          <span class="text-amber-600">${pendingOrders.length}</span>
+        </p>
       </div>
       <div class="bg-white p-3.5 rounded-2xl border">
         <p class="text-[11px] text-slate-500">จัดใส่ถุงแล้ว</p>
         <p class="text-xl sm:text-2xl font-bold text-violet-600">${packedCount}/${activeOrders.length}</p>
       </div>
       <div class="bg-white p-3.5 rounded-2xl border">
-        <p class="text-[11px] text-slate-500">ยอดรวมรอบนี้</p>
-        <p class="text-xl sm:text-2xl font-bold text-orange-600">฿${sumMoney.toLocaleString()}</p>
+        <p class="text-[11px] text-slate-500">ยอดที่ยืนยันแล้ว</p>
+        <p class="text-xl sm:text-2xl font-bold text-emerald-600">฿${confirmedMoney.toLocaleString()}</p>
       </div>
     </div>
-    <div class="bg-white p-4 rounded-2xl border space-y-2">
-      <h3 class="font-bold text-sm mb-2">📋 รวมของที่ต้องหยิบจากชั้นที่บ้าน</h3>
+
+    ${pendingOrders.length > 0 ? `
+      <div class="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
+        ⚠️ มีออเดอร์ <strong>รอตรวจสลิป ${pendingOrders.length} บิล</strong> — ไปตรวจและกดยืนยันยอดในแท็บ <strong>📦 ออเดอร์</strong> ก่อนกดเสร็จสิ้นล็อตนะครับ
+      </div>` : ''}
+
+    <div class="bg-white p-4 rounded-2xl border space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h3 class="font-bold text-sm">📋 รวมของที่ต้องหยิบจากชั้นที่บ้าน</h3>
+        ${confirmedOrders.length > 0 ? `
+          <button onclick="app.completePickingLot()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-sm transition">
+            ✅ เสร็จสิ้นล็อตนี้ (${confirmedOrders.length} บิล)
+          </button>` : ''}
+      </div>
+
       ${entries.length === 0 ? '<p class="text-sm text-slate-400 py-4 text-center">ยังไม่มีรายการที่ต้องจัดของครับ</p>' :
         entries.map(([name, qty]) => {
           const checked = !!pickedMap[name];
@@ -789,19 +841,75 @@ function renderPickingList() {
               <span class="font-bold text-orange-600 text-base">x ${qty}</span>
             </label>`;
         }).join('')}
+
+      ${confirmedOrders.length > 0 ? `
+        <button onclick="app.completePickingLot()" class="w-full mt-2 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+          ✅ เสร็จสิ้นล็อตนี้ — ย้าย ${confirmedOrders.length} บิลที่ยืนยันแล้วไปหมวด "สำเร็จ"
+        </button>` : ''}
     </div>`;
 }
 
-// ---------- Dashboard ยอดขาย & กำไรสุทธิ ----------
+// ---------- ถังขยะออเดอร์ (รีเซ็ตทุก 30 วัน) ----------
+function renderAdminTrash() {
+  const sumEl = document.getElementById('admin-trash-summary');
+  const listEl = document.getElementById('admin-trash-list');
+  if (!listEl) return;
+
+  const trashed = state.orders
+    .filter(o => !!o.isTrashed)
+    .sort((a, b) => (b.trashedAtMs || 0) - (a.trashedAtMs || 0));
+
+  sumEl.textContent = `มี ${trashed.length} บิลในถังขยะ · ลบถาวรอัตโนมัติเมื่อครบ ${RETENTION_DAYS} วัน`;
+
+  if (!trashed.length) {
+    listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ถังขยะว่างเปล่าครับ</div>';
+    return;
+  }
+
+  listEl.innerHTML = trashed.map(o => {
+    const st = statusMap[o.status] || statusMap.pending;
+    const daysLeft = getDaysRemaining(o.trashedAtMs);
+    const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+    return `
+      <div class="bg-white rounded-2xl border border-rose-200/80 p-4 space-y-2.5 opacity-90">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-bold text-sm text-slate-700 line-through">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+              <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+              <span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-medium">⏳ ลบถาวรใน ${daysLeft} วัน</span>
+            </div>
+            <p class="font-semibold text-sm mt-1 text-slate-700">${escapeHtml(o.customerName)} · ${escapeHtml(o.room)}</p>
+            <p class="text-xs text-slate-400">🕒 สั่งเมื่อ ${timeStr}</p>
+          </div>
+          <span class="font-bold text-base text-slate-600">฿${Number(o.total || 0).toLocaleString()}</span>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-2 text-xs space-y-0.5 text-slate-500">
+          ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
+        </div>
+        <div class="flex flex-wrap gap-2 pt-1">
+          <button onclick="app.restoreOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-medium">♻️ กู้คืนออเดอร์</button>
+          <button onclick="app.permanentDeleteOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-medium">❌ ลบถาวรทันที</button>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+// ---------- Dashboard ยอดขาย & กำไรสุทธิ (นับเฉพาะบิลที่ยืนยันสลิปแล้วเท่านั้น!) ----------
 function renderAdminDashboard() {
   const box = document.getElementById('admin-tab-dashboard');
   if (!box) return;
 
   const period = state.dashboardPeriod;
   const todayKey = state.currentDateKey;
-  const validOrders = state.orders.filter(o => o.status !== 'cancelled');
+  const nonTrashed = state.orders.filter(o => !o.isTrashed);
 
-  const filtered = validOrders.filter(o => {
+  // นับรายได้เฉพาะ confirmed และ delivered เท่านั้น (ไม่รวม pending ที่ยังไม่ตรวจสลิป)
+  const verifiedOrders = nonTrashed.filter(o => o.status === 'confirmed' || o.status === 'delivered');
+  const pendingOrders = nonTrashed.filter(o => o.status === 'pending');
+  const pendingSum = pendingOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+
+  const filtered = verifiedOrders.filter(o => {
     if (period === 'all') return true;
     const diff = dateKeyDiffDays(todayKey, getOrderDateKey(o));
     if (period === 'today') return diff === 0;
@@ -810,7 +918,6 @@ function renderAdminDashboard() {
     return true;
   });
 
-  // เตรียม map ชื่อสินค้า -> productId สำหรับคำนวณต้นทุนเผื่อกรณีเก่า
   const nameToId = {};
   state.products.forEach(p => { nameToId[p.name] = p.id; });
 
@@ -845,13 +952,12 @@ function renderAdminDashboard() {
   const topProducts = Object.values(productStats).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const maxTopQty = topProducts[0]?.qty || 1;
 
-  // ยอดขายย้อนหลัง 7 วัน (รายวัน)
   const last7 = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(todayKey + 'T00:00:00Z');
     d.setUTCDate(d.getUTCDate() - i);
     const dk = d.toISOString().slice(0, 10);
-    const dayOrders = validOrders.filter(o => getOrderDateKey(o) === dk);
+    const dayOrders = verifiedOrders.filter(o => getOrderDateKey(o) === dk);
     const dayRev = dayOrders.reduce((s, o) => s + Number(o.total || 0), 0);
     last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, rev: dayRev });
   }
@@ -869,21 +975,28 @@ function renderAdminDashboard() {
       <div class="flex gap-1.5 flex-wrap">${periodBtns}</div>
     </div>
 
+    <div class="px-3.5 py-2.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs">
+      🛡️ <strong>นับเฉพาะบิลที่ยืนยันสลิปแล้วเท่านั้น</strong>
+      ${pendingOrders.length > 0
+        ? ` — ตอนนี้ยังมี <strong>${pendingOrders.length} บิลรอตรวจสลิป (฿${pendingSum.toLocaleString()})</strong> ที่ยังไม่ถูกนับเป็นรายได้`
+        : ' — ไม่มีบิลค้างตรวจสลิป'}
+    </div>
+
     ${missingCostCount > 0 ? `
       <div class="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-        💡 มีสินค้าบางรายการที่ขายไปแล้วยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกราคาทุนในแท็บ <strong>🏷️ สต็อก</strong> เพื่อให้คำนวณกำไรสุทธิได้แม่นยำ 100% ครับ
+        💡 มีสินค้าบางรายการยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกในแท็บ <strong>🏷️ สต็อก</strong> เพื่อให้คำนวณกำไรสุทธิได้เป๊ะครับ
       </div>` : ''}
 
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
       <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">ยอดขายสุทธิ</p>
+        <p class="text-xs text-slate-500">รายได้จริง (ยืนยันแล้ว)</p>
         <p class="text-xl sm:text-2xl font-bold text-orange-600 mt-0.5">฿${revenue.toLocaleString()}</p>
         <p class="text-[11px] text-slate-400 mt-0.5">${filtered.length} บิล · ${totalItemsSold} ชิ้น</p>
       </div>
       <div class="bg-white p-4 rounded-2xl border">
         <p class="text-xs text-slate-500">ต้นทุนรวม</p>
         <p class="text-xl sm:text-2xl font-bold text-slate-700 mt-0.5">฿${Number(totalCost.toFixed(2)).toLocaleString()}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">เฉพาะสินค้าที่ลงทุนไว้</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">เฉพาะบิลที่ยืนยันแล้ว</p>
       </div>
       <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/30">
         <p class="text-xs text-emerald-700 font-medium">กำไรสุทธิ</p>
@@ -898,10 +1011,9 @@ function renderAdminDashboard() {
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <!-- Top 5 สินค้าขายดี -->
       <div class="bg-white p-4 rounded-2xl border space-y-3">
         <h4 class="font-bold text-sm">🏆 Top 5 สินค้าขายดี</h4>
-        ${topProducts.length === 0 ? '<p class="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายในช่วงเวลานี้</p>' :
+        ${topProducts.length === 0 ? '<p class="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายที่ยืนยันแล้วในช่วงเวลานี้</p>' :
           topProducts.map((tp, idx) => {
             const pct = Math.round((tp.qty / maxTopQty) * 100);
             return `
@@ -917,9 +1029,8 @@ function renderAdminDashboard() {
           }).join('')}
       </div>
 
-      <!-- ยอดขายย้อนหลัง 7 วัน -->
       <div class="bg-white p-4 rounded-2xl border space-y-2.5">
-        <h4 class="font-bold text-sm">📅 ยอดขายรายวัน (7 วันล่าสุด)</h4>
+        <h4 class="font-bold text-sm">📅 รายได้รายวัน (7 วันล่าสุด)</h4>
         <div class="space-y-2">
           ${last7.map(d => {
             const pct = d.rev > 0 ? Math.max(4, Math.round((d.rev / maxDayRev) * 100)) : 0;
@@ -937,7 +1048,6 @@ function renderAdminDashboard() {
     </div>`;
 }
 
-// ---------- จัดการโค้ดส่วนลดฝั่งแอดมิน ----------
 function renderAdminCoupons() {
   const box = document.getElementById('admin-coupons-list');
   if (!box) return;
@@ -960,9 +1070,7 @@ function renderAdminCoupons() {
           <p class="text-xs text-slate-500 mt-1">${minText} · ${maxText}</p>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button onclick="app.toggleCouponActive('${c.id}')" class="text-xs px-2.5 py-1.5 rounded-xl ${c.active ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'} font-medium">
-            ${c.active ? 'ปิด' : 'เปิด'}
-          </button>
+          <button onclick="app.toggleCouponActive('${c.id}')" class="text-xs px-2.5 py-1.5 rounded-xl ${c.active ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-700'} font-medium">${c.active ? 'ปิด' : 'เปิด'}</button>
           <button onclick="app.deleteCoupon('${c.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600">ลบ</button>
         </div>
       </div>`;
@@ -1066,51 +1174,35 @@ window.app = {
     updateCartBar();
   },
 
-  // ---------- กล่องรีเควสต์ของที่อยากกิน ----------
-  openRequestModal() {
-    renderRequestsModal();
-    document.getElementById('request-modal').classList.remove('hidden');
-  },
+  // ---------- กล่องรีเควสต์ ----------
+  openRequestModal() { renderRequestsModal(); document.getElementById('request-modal').classList.remove('hidden'); },
   closeRequestModal() { document.getElementById('request-modal').classList.add('hidden'); },
-
   async submitRequest(e) {
     e.preventDefault();
     if (!state.user) {
       alert('กรุณาเข้าสู่ระบบสมาชิกก่อนส่งรีเควสต์ครับ');
-      this.closeRequestModal();
-      this.openMemberAuth();
-      return;
+      this.closeRequestModal(); this.openMemberAuth(); return;
     }
     const nameInput = document.getElementById('req-item-name');
     const noteInput = document.getElementById('req-item-note');
     const name = nameInput.value.trim();
     if (!name) return;
-
     try {
       await addDoc(collection(db, 'requests'), {
-        name,
-        note: noteInput.value.trim(),
+        name, note: noteInput.value.trim(),
         userId: state.user.uid,
         authorName: state.userProfile?.nickname || (state.isAdmin ? 'เจ้าของร้าน' : 'นักเรียน'),
         authorRoom: state.userProfile?.classRoom || '',
-        voters: [state.user.uid],
-        voteCount: 1,
-        status: 'open',
+        voters: [state.user.uid], voteCount: 1, status: 'open',
         createdAt: serverTimestamp()
       });
-      nameInput.value = '';
-      noteInput.value = '';
-    } catch (err) {
-      alert('ส่งรีเควสต์ไม่สำเร็จ: ' + err.message);
-    }
+      nameInput.value = ''; noteInput.value = '';
+    } catch (err) { alert('ส่งรีเควสต์ไม่สำเร็จ: ' + err.message); }
   },
-
   async toggleRequestVote(reqId) {
     if (!state.user) {
       alert('กรุณาเข้าสู่ระบบสมาชิกก่อนกดโหวตครับ');
-      this.closeRequestModal();
-      this.openMemberAuth();
-      return;
+      this.closeRequestModal(); this.openMemberAuth(); return;
     }
     const reqRef = doc(db, 'requests', reqId);
     try {
@@ -1119,23 +1211,13 @@ window.app = {
         if (!snap.exists()) return;
         const voters = Array.isArray(snap.data().voters) ? [...snap.data().voters] : [];
         const idx = voters.indexOf(state.user.uid);
-        if (idx >= 0) voters.splice(idx, 1);
-        else voters.push(state.user.uid);
+        if (idx >= 0) voters.splice(idx, 1); else voters.push(state.user.uid);
         tx.update(reqRef, { voters, voteCount: voters.length });
       });
-    } catch (err) {
-      alert('โหวตไม่สำเร็จ: ' + err.message);
-    }
+    } catch (err) { alert('โหวตไม่สำเร็จ: ' + err.message); }
   },
-
-  async setRequestStatus(reqId, status) {
-    await updateDoc(doc(db, 'requests', reqId), { status });
-  },
-
-  async deleteRequest(reqId) {
-    if (!confirm('ลบรายการรีเควสต์นี้?')) return;
-    await deleteDoc(doc(db, 'requests', reqId));
-  },
+  async setRequestStatus(reqId, status) { await updateDoc(doc(db, 'requests', reqId), { status }); },
+  async deleteRequest(reqId) { if (confirm('ลบรายการรีเควสต์นี้?')) await deleteDoc(doc(db, 'requests', reqId)); },
 
   // ---------- สั่งซ้ำบิลเดิม ----------
   reorder(orderId) {
@@ -1145,40 +1227,29 @@ window.app = {
     if (!order || !Array.isArray(order.items) || !order.items.length) return;
 
     let addedItems = 0;
-    const unavailable = [];
-    const adjusted = [];
-
+    const unavailable = [], adjusted = [];
     for (const it of order.items) {
       const p = state.products.find(x => x.id === it.productId) || state.products.find(x => x.name === it.name);
       if (!p || p.stock <= 0) { unavailable.push(it.name); continue; }
-      const currentInCart = state.cart[p.id] || 0;
-      const desired = currentInCart + Number(it.qty || 1);
-      if (desired > p.stock) {
-        state.cart[p.id] = p.stock;
-        adjusted.push(`${p.name} (ใส่ได้สูงสุด ${p.stock} ชิ้น)`);
-      } else {
-        state.cart[p.id] = desired;
-      }
+      const desired = (state.cart[p.id] || 0) + Number(it.qty || 1);
+      if (desired > p.stock) { state.cart[p.id] = p.stock; adjusted.push(`${p.name} (ใส่ได้สูงสุด ${p.stock} ชิ้น)`); }
+      else state.cart[p.id] = desired;
       addedItems++;
     }
 
-    this.renderProducts();
-    updateCartBar();
+    this.renderProducts(); updateCartBar();
     if (addedItems === 0) return alert('ขออภัยครับ สินค้าในบิลนี้หมดสต็อกหรือเลิกขายทั้งหมดแล้ว');
-
-    this.closeMyOrders();
-    this.showStorefront();
+    this.closeMyOrders(); this.showStorefront();
 
     const notes = [];
     if (adjusted.length) notes.push('• ปรับจำนวนตามสต็อกจริง: ' + adjusted.join(', '));
     if (unavailable.length) notes.push('• สินค้าหมดแล้ว (ไม่ได้เพิ่ม): ' + unavailable.join(', '));
     alert(notes.length
       ? `เพิ่มสินค้าจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ\n\n${notes.join('\n')}`
-      : `เพิ่มสินค้าครบทุกรายการจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ กดแถบตะกร้าด้านล่างเพื่อชำระเงินได้เลย!`
-    );
+      : `เพิ่มสินค้าครบทุกรายการจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ กดแถบตะกร้าด้านล่างเพื่อชำระเงินได้เลย!`);
   },
 
-  // ---------- ระบบสมาชิก ----------
+  // ---------- ระบบสมาชิก & เปลี่ยนรหัสผ่านเอง ----------
   openMemberAuth() {
     document.getElementById('member-auth-error').classList.add('hidden');
     document.getElementById('member-auth-modal').classList.remove('hidden');
@@ -1193,7 +1264,19 @@ window.app = {
     document.getElementById('auth-tab-login').className = isReg ? 'py-1.5 rounded-lg text-slate-500' : 'py-1.5 rounded-lg bg-white text-slate-900 shadow-sm';
     document.getElementById('auth-tab-register').className = isReg ? 'py-1.5 rounded-lg bg-white text-slate-900 shadow-sm' : 'py-1.5 rounded-lg text-slate-500';
     document.getElementById('member-auth-submit').textContent = isReg ? 'สมัครสมาชิกใหม่' : 'เข้าสู่ระบบ';
+    document.getElementById('member-forgot-pw-btn').classList.toggle('hidden', isReg);
     document.getElementById('member-auth-error').classList.add('hidden');
+  },
+  async forgotPassword() {
+    const emailInput = document.getElementById('member-email').value.trim();
+    const email = emailInput || prompt('กรอกอีเมลที่ใช้สมัครสมาชิก เพื่อรับลิงก์ตั้งรหัสผ่านใหม่:')?.trim();
+    if (!email) return;
+    try {
+      await sendPasswordResetEmail(auth, email);
+      alert(`ส่งลิงก์ตั้งรหัสผ่านใหม่ไปที่ ${email} แล้วครับ\n(หากไม่พบในกล่องขาเข้า ลองเช็กในโฟลเดอร์ Spam / จดหมายขยะ นะครับ)`);
+    } catch (err) {
+      alert('ส่งอีเมลไม่สำเร็จ: ' + err.message);
+    }
   },
   async loginWithGoogle() {
     const errEl = document.getElementById('member-auth-error');
@@ -1230,13 +1313,13 @@ window.app = {
       };
       errEl.textContent = msgMap[err.code] || ('เกิดข้อผิดพลาด: ' + err.message);
       errEl.classList.remove('hidden');
-    } finally {
-      btn.disabled = false;
-    }
+    } finally { btn.disabled = false; }
   },
   openProfileModal(isFirstTime = false, startInEdit = false) {
     const hasProfile = !!state.userProfile;
     document.getElementById('profile-close-btn').classList.toggle('hidden', isFirstTime && !hasProfile);
+    document.getElementById('profile-password-section').classList.add('hidden');
+
     if (!hasProfile || startInEdit) {
       this.enterProfileEditMode();
     } else {
@@ -1247,6 +1330,65 @@ window.app = {
       document.getElementById('profile-edit-section').classList.add('hidden');
     }
     document.getElementById('profile-modal').classList.remove('hidden');
+  },
+  openChangePasswordSection() {
+    if (!state.user) return;
+    document.getElementById('profile-modal-title').textContent = '🔐 เปลี่ยนรหัสผ่าน';
+    document.getElementById('profile-modal-subtitle').textContent = `บัญชี: ${state.user.email || '-'}`;
+    document.getElementById('profile-view-section').classList.add('hidden');
+    document.getElementById('profile-edit-section').classList.add('hidden');
+    document.getElementById('profile-password-section').classList.remove('hidden');
+
+    const hasPasswordProvider = (state.user.providerData || []).some(p => p.providerId === 'password');
+    document.getElementById('pw-google-notice').classList.toggle('hidden', hasPasswordProvider);
+    document.getElementById('pw-change-form').classList.toggle('hidden', !hasPasswordProvider);
+    document.getElementById('pw-change-form').reset();
+    document.getElementById('pw-change-error').classList.add('hidden');
+  },
+  async changeOwnPassword(e) {
+    e.preventDefault();
+    if (!state.user) return;
+    const errEl = document.getElementById('pw-change-error');
+    const btn = document.getElementById('pw-change-submit');
+    const currentPw = document.getElementById('pw-current').value;
+    const newPw = document.getElementById('pw-new').value;
+    const confirmPw = document.getElementById('pw-confirm').value;
+    errEl.classList.add('hidden');
+
+    if (newPw !== confirmPw) {
+      errEl.textContent = 'รหัสผ่านใหม่ทั้งสองช่องไม่ตรงกันครับ';
+      errEl.classList.remove('hidden');
+      return;
+    }
+
+    btn.disabled = true; btn.textContent = 'กำลังอัปเดตรหัสผ่าน...';
+    try {
+      const cred = EmailAuthProvider.credential(state.user.email, currentPw);
+      await reauthenticateWithCredential(state.user, cred);
+      await updatePassword(state.user, newPw);
+      alert('เปลี่ยนรหัสผ่านเรียบร้อยแล้วครับ!');
+      this.openProfileModal(false, false);
+    } catch (err) {
+      const msgMap = {
+        'auth/wrong-password': 'รหัสผ่านปัจจุบันไม่ถูกต้องครับ',
+        'auth/invalid-credential': 'รหัสผ่านปัจจุบันไม่ถูกต้องครับ',
+        'auth/weak-password': 'รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษรครับ',
+        'auth/too-many-requests': 'ลองผิดหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่ครับ'
+      };
+      errEl.textContent = msgMap[err.code] || ('เปลี่ยนรหัสผ่านไม่สำเร็จ: ' + err.message);
+      errEl.classList.remove('hidden');
+    } finally {
+      btn.disabled = false; btn.textContent = 'บันทึกรหัสผ่านใหม่';
+    }
+  },
+  async sendOwnPasswordResetEmail() {
+    if (!state.user?.email) return;
+    try {
+      await sendPasswordResetEmail(auth, state.user.email);
+      alert(`ส่งลิงก์ตั้งรหัสผ่านไปที่ ${state.user.email} แล้วครับ (เช็กใน Inbox หรือ Spam ได้เลย)`);
+    } catch (err) {
+      alert('ส่งอีเมลไม่สำเร็จ: ' + err.message);
+    }
   },
   enterProfileEditMode() {
     const p = state.userProfile;
@@ -1275,6 +1417,7 @@ window.app = {
       document.getElementById('prof-contact').value = p.contact || '';
     }
     document.getElementById('profile-view-section').classList.add('hidden');
+    document.getElementById('profile-password-section').classList.add('hidden');
     document.getElementById('profile-edit-section').classList.remove('hidden');
   },
   cancelProfileEdit() {
@@ -1335,10 +1478,7 @@ window.app = {
       }
     } catch (err) { alert('บันทึกข้อมูลไม่สำเร็จ: ' + err.message); }
   },
-  async logoutMember() {
-    await signOut(auth);
-    document.getElementById('profile-modal').classList.add('hidden');
-  },
+  async logoutMember() { await signOut(auth); document.getElementById('profile-modal').classList.add('hidden'); },
   openMyOrders() { document.getElementById('my-orders-modal').classList.remove('hidden'); },
   closeMyOrders() { document.getElementById('my-orders-modal').classList.add('hidden'); },
 
@@ -1352,7 +1492,6 @@ window.app = {
     const hasItems = Object.entries(state.cart).some(([id, qty]) => qty > 0 && state.products.find(x => x.id === id));
     if (!hasItems) return;
 
-    // ล้างโค้ดเก่าตอนเปิดหน้าชำระเงินใหม่
     state.appliedCoupon = null;
     document.getElementById('coupon-input').value = '';
     document.getElementById('coupon-input').disabled = false;
@@ -1368,16 +1507,11 @@ window.app = {
     refreshCheckoutSummary();
     document.getElementById('checkout-modal').classList.remove('hidden');
   },
-
   async applyCoupon() {
     const code = document.getElementById('coupon-input').value.trim().toUpperCase();
     const statusEl = document.getElementById('coupon-status');
     statusEl.classList.remove('hidden');
-    if (!code) {
-      statusEl.className = 'text-xs text-rose-600';
-      statusEl.textContent = 'กรุณากรอกรหัสโค้ดก่อนครับ';
-      return;
-    }
+    if (!code) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'กรุณากรอกรหัสโค้ดก่อนครับ'; return; }
 
     let subtotal = 0;
     for (const [id, qty] of Object.entries(state.cart)) {
@@ -1387,26 +1521,14 @@ window.app = {
 
     try {
       const snap = await getDoc(doc(db, 'coupons', code));
-      if (!snap.exists()) {
-        statusEl.className = 'text-xs text-rose-600';
-        statusEl.textContent = 'ไม่พบโค้ดส่วนลดนี้ครับ';
-        return;
-      }
+      if (!snap.exists()) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'ไม่พบโค้ดส่วนลดนี้ครับ'; return; }
       const c = { id: snap.id, ...snap.data() };
-      if (!c.active) {
-        statusEl.className = 'text-xs text-rose-600';
-        statusEl.textContent = 'โค้ดส่วนลดนี้ปิดใช้งานแล้วครับ';
-        return;
-      }
+      if (!c.active) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'โค้ดส่วนลดนี้ปิดใช้งานแล้วครับ'; return; }
       if (Number(c.maxUses || 0) > 0 && Number(c.usedCount || 0) >= Number(c.maxUses)) {
-        statusEl.className = 'text-xs text-rose-600';
-        statusEl.textContent = 'โค้ดส่วนลดนี้ถูกใช้ครบสิทธิ์แล้วครับ';
-        return;
+        statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'โค้ดส่วนลดนี้ถูกใช้ครบสิทธิ์แล้วครับ'; return;
       }
       if (subtotal < Number(c.minSpend || 0)) {
-        statusEl.className = 'text-xs text-rose-600';
-        statusEl.textContent = `โค้ดนี้ใช้ได้เมื่อสั่งขั้นต่ำ ฿${Number(c.minSpend).toLocaleString()} ครับ`;
-        return;
+        statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = `โค้ดนี้ใช้ได้เมื่อสั่งขั้นต่ำ ฿${Number(c.minSpend).toLocaleString()} ครับ`; return;
       }
 
       state.appliedCoupon = c;
@@ -1417,12 +1539,8 @@ window.app = {
       statusEl.className = 'text-xs text-emerald-700 font-medium';
       statusEl.textContent = `✅ ใช้โค้ด ${c.code} สำเร็จ! ลดไป ฿${disc.toLocaleString()} (อัปเดต QR แล้ว)`;
       refreshCheckoutSummary();
-    } catch (err) {
-      statusEl.className = 'text-xs text-rose-600';
-      statusEl.textContent = 'ตรวจโค้ดไม่ได้: ' + err.message;
-    }
+    } catch (err) { statusEl.className = 'text-xs text-rose-600'; statusEl.textContent = 'ตรวจโค้ดไม่ได้: ' + err.message; }
   },
-
   clearCoupon() {
     state.appliedCoupon = null;
     document.getElementById('coupon-input').disabled = false;
@@ -1432,14 +1550,8 @@ window.app = {
     document.getElementById('coupon-status').classList.add('hidden');
     refreshCheckoutSummary();
   },
-
-  editProfileFromCheckout() {
-    this.closeCheckout();
-    state.pendingCheckout = true;
-    this.openProfileModal(false, true);
-  },
+  editProfileFromCheckout() { this.closeCheckout(); state.pendingCheckout = true; this.openProfileModal(false, true); },
   closeCheckout() { document.getElementById('checkout-modal').classList.add('hidden'); },
-
   async handleSlipSelect(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -1450,7 +1562,6 @@ window.app = {
       preview.classList.remove('hidden');
     } catch { alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ'); }
   },
-
   async submitOrder(e) {
     e.preventDefault();
     const avail = getShopAvailability();
@@ -1461,8 +1572,7 @@ window.app = {
     if (slipRequired && !state.slipBase64) return alert('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
 
     const btn = document.getElementById('submit-order-btn');
-    btn.disabled = true;
-    btn.textContent = 'กำลังตรวจสอบสต็อก โควตา & ส่วนลด...';
+    btn.disabled = true; btn.textContent = 'กำลังตรวจสอบสต็อก โควตา & ส่วนลด...';
 
     try {
       const cartEntries = Object.entries(state.cart).filter(([, qty]) => qty > 0);
@@ -1474,13 +1584,9 @@ window.app = {
       const pickupVal = state.settings.pickupLocation || 'ห้อง ม.5/1';
       const couponId = state.appliedCoupon?.id || null;
 
-      let finalSubtotal = 0;
-      let finalDiscount = 0;
-      let finalTotal = 0;
-      let savedOrderItems = [];
+      let finalSubtotal = 0, finalDiscount = 0, finalTotal = 0, savedOrderItems = [];
 
       await runTransaction(db, async (tx) => {
-        // 1. อ่านเอกสารทั้งหมดก่อนเริ่มเขียน
         const statRef = doc(db, 'dailyStats', todayKey);
         const statSnap = await tx.get(statRef);
         const curOrders = statSnap.exists() ? Number(statSnap.data().orderCount || 0) : 0;
@@ -1493,8 +1599,7 @@ window.app = {
           throw new Error(`โควตาจำนวนชิ้นวันนี้เหลือแค่ ${Math.max(0, itemCap - curItems)} ชิ้นแล้วครับ`);
         }
 
-        let couponRef = null;
-        let couponData = null;
+        let couponRef = null, couponData = null;
         if (couponId) {
           couponRef = doc(db, 'coupons', couponId);
           const cpSnap = await tx.get(couponRef);
@@ -1515,85 +1620,52 @@ window.app = {
           snaps.push({ ref: pRef, data: pData, qty, id: prodId });
         }
 
-        // คำนวณยอดจริงจากข้อมูลฐานข้อมูล
         const orderItems = [];
         for (const s of snaps) {
           finalSubtotal += s.data.price * s.qty;
           orderItems.push({ productId: s.id, name: s.data.name, price: s.data.price, qty: s.qty });
         }
         if (couponData) {
-          if (finalSubtotal < Number(couponData.minSpend || 0)) {
-            throw new Error(`ยอดสั่งซื้อไม่ถึงขั้นต่ำ ฿${couponData.minSpend} ของโค้ดส่วนลดครับ`);
-          }
+          if (finalSubtotal < Number(couponData.minSpend || 0)) throw new Error(`ยอดสั่งซื้อไม่ถึงขั้นต่ำ ฿${couponData.minSpend} ของโค้ดส่วนลดครับ`);
           finalDiscount = calculateCouponDiscount(couponData, finalSubtotal);
         }
         finalTotal = Math.max(0, finalSubtotal - finalDiscount);
         if (finalTotal > 0 && !state.slipBase64) throw new Error('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
         savedOrderItems = orderItems;
 
-        // 2. เขียนตัดสต็อก อัปเดตโควตา โค้ด และบันทึกออเดอร์
         for (const s of snaps) tx.update(s.ref, { stock: s.data.stock - s.qty });
-
         if (statSnap.exists()) tx.update(statRef, { orderCount: curOrders + 1, itemCount: curItems + orderTotalQty });
         else tx.set(statRef, { orderCount: 1, itemCount: orderTotalQty });
-
-        if (couponRef && couponData) {
-          tx.update(couponRef, { usedCount: Number(couponData.usedCount || 0) + 1 });
-        }
+        if (couponRef && couponData) tx.update(couponRef, { usedCount: Number(couponData.usedCount || 0) + 1 });
 
         const orderRef = doc(collection(db, 'orders'));
         tx.set(orderRef, {
-          orderCode,
-          dateKey: todayKey,
-          userId: state.user.uid,
-          customerName: u.nickname,
-          firstName: u.firstName,
-          studentId: u.studentId,
-          room: u.classRoom,
-          contact: u.contact,
-          pickup: pickupVal,
-          note: noteVal,
-          items: orderItems,
-          subtotal: finalSubtotal,
-          discount: finalDiscount,
-          couponCode: couponId || '',
-          total: finalTotal,
+          orderCode, dateKey: todayKey, userId: state.user.uid,
+          customerName: u.nickname, firstName: u.firstName, studentId: u.studentId,
+          room: u.classRoom, contact: u.contact, pickup: pickupVal, note: noteVal,
+          items: orderItems, subtotal: finalSubtotal, discount: finalDiscount,
+          couponCode: couponId || '', total: finalTotal,
           slipData: finalTotal > 0 ? state.slipBase64 : '',
-          packed: false,
+          packed: false, isTrashed: false,
           status: finalTotal === 0 ? 'confirmed' : 'pending',
           createdAt: serverTimestamp()
         });
       });
 
       if (state.discordWebhookUrl) {
-        const extraNote = [
-          noteVal,
-          finalDiscount > 0 ? `ใช้โค้ด ${couponId} (-฿${finalDiscount})` : ''
-        ].filter(Boolean).join(' · ');
-
+        const extraNote = [noteVal, finalDiscount > 0 ? `ใช้โค้ด ${couponId} (-฿${finalDiscount})` : ''].filter(Boolean).join(' · ');
         sendDiscordNotification(state.discordWebhookUrl, {
-          shopName: state.settings.shopName,
-          orderCode,
-          customerName: u.nickname,
-          firstName: u.firstName,
-          studentId: u.studentId,
-          room: u.classRoom,
-          contact: u.contact,
-          pickup: pickupVal,
-          note: extraNote,
-          items: savedOrderItems,
-          total: finalTotal
+          shopName: state.settings.shopName, orderCode,
+          customerName: u.nickname, firstName: u.firstName, studentId: u.studentId,
+          room: u.classRoom, contact: u.contact, pickup: pickupVal,
+          note: extraNote, items: savedOrderItems, total: finalTotal
         }).catch(() => {});
       }
 
-      state.cart = {};
-      state.slipBase64 = '';
-      state.appliedCoupon = null;
+      state.cart = {}; state.slipBase64 = ''; state.appliedCoupon = null;
       document.getElementById('checkout-form').reset();
       document.getElementById('slip-preview').classList.add('hidden');
-      this.closeCheckout();
-      this.renderProducts();
-      updateCartBar();
+      this.closeCheckout(); this.renderProducts(); updateCartBar();
 
       document.getElementById('success-order-code').textContent = orderCode;
       document.getElementById('success-order-summary').textContent =
@@ -1602,11 +1674,9 @@ window.app = {
     } catch (err) {
       alert('ไม่สามารถสั่งซื้อได้: ' + err.message);
     } finally {
-      btn.disabled = false;
-      btn.textContent = 'ยืนยันการสั่งซื้อ';
+      btn.disabled = false; btn.textContent = 'ยืนยันการสั่งซื้อ';
     }
   },
-
   closeSuccess() { document.getElementById('success-modal').classList.add('hidden'); },
 
   // ---------- หลังบ้าน ----------
@@ -1621,7 +1691,6 @@ window.app = {
     }
   },
   closeLogin() { document.getElementById('login-modal').classList.add('hidden'); },
-
   async handleAdminLogin(e) {
     e.preventDefault();
     const errEl = document.getElementById('login-error');
@@ -1630,14 +1699,11 @@ window.app = {
     btn.disabled = true; btn.textContent = 'กำลังเข้าสู่ระบบ...';
     try {
       const cred = await signInWithEmailAndPassword(
-        auth,
-        document.getElementById('admin-email').value.trim(),
-        document.getElementById('admin-password').value
+        auth, document.getElementById('admin-email').value.trim(), document.getElementById('admin-password').value
       );
       if (cred.user.uid !== ADMIN_UID) {
         errEl.textContent = 'บัญชีนี้ไม่มีสิทธิ์แอดมิน (เช็ก ADMIN_UID ใน config.js ครับ)';
-        errEl.classList.remove('hidden');
-        return;
+        errEl.classList.remove('hidden'); return;
       }
       this.closeLogin();
       document.getElementById('storefront-view').classList.add('hidden');
@@ -1646,9 +1712,7 @@ window.app = {
     } catch {
       errEl.textContent = 'อีเมลหรือรหัสผ่านไม่ถูกต้องครับ';
       errEl.classList.remove('hidden');
-    } finally {
-      btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ';
-    }
+    } finally { btn.disabled = false; btn.textContent = 'เข้าสู่ระบบ'; }
   },
   showStorefront() {
     document.getElementById('admin-view').classList.add('hidden');
@@ -1659,18 +1723,17 @@ window.app = {
 
   switchAdminTab(tab) {
     state.adminTab = tab;
-    ['picking', 'orders', 'stock', 'dashboard', 'coupons', 'requests', 'members', 'settings'].forEach(t => {
+    ['picking', 'orders', 'completed', 'trash', 'stock', 'dashboard', 'coupons', 'requests', 'members', 'settings'].forEach(t => {
       document.getElementById('admin-tab-' + t).classList.toggle('hidden', t !== tab);
       const btn = document.getElementById('tab-btn-' + t);
-      btn.className = t === tab ? 'py-2.5 rounded-xl bg-orange-500 text-white' : 'py-2.5 rounded-xl bg-white border text-slate-600';
+      btn.className = t === tab
+        ? 'py-2.5 px-1 rounded-xl bg-orange-500 text-white'
+        : 'py-2.5 px-1 rounded-xl bg-white border text-slate-600';
     });
     if (tab === 'dashboard') renderAdminDashboard();
   },
 
-  setDashboardPeriod(p) {
-    state.dashboardPeriod = p;
-    renderAdminDashboard();
-  },
+  setDashboardPeriod(p) { state.dashboardPeriod = p; renderAdminDashboard(); },
 
   togglePicked(name) {
     const key = 'picked_' + state.currentDateKey;
@@ -1680,45 +1743,40 @@ window.app = {
     renderPickingList();
   },
 
-  // ---------- โค้ดส่วนลด (แอดมิน) ----------
-  async saveCoupon(e) {
-    e.preventDefault();
-    const code = document.getElementById('cp-code').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
-    if (!code) return alert('กรุณาตั้งรหัสโค้ดเป็นภาษาอังกฤษหรือตัวเลขครับ');
-    const type = document.getElementById('cp-type').value;
-    const value = Number(document.getElementById('cp-value').value);
-    if (type === 'percent' && value > 100) return alert('ส่วนลดเปอร์เซ็นต์ต้องไม่เกิน 100% ครับ');
+  // ---------- ปิดล็อตในหน้าจัดของ -> ย้ายไปหมวดสำเร็จ ----------
+  async completePickingLot() {
+    const activeOrders = state.orders.filter(o => !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
+    const confirmedOrders = activeOrders.filter(o => o.status === 'confirmed');
+    const pendingOrders = activeOrders.filter(o => o.status === 'pending');
 
+    if (!confirmedOrders.length) {
+      return alert('ยังไม่มีออเดอร์ที่ยืนยันสลิปแล้วในล็อตนี้ครับ กรุณาไปกด "ยืนยันยอด" ในแท็บออเดอร์ก่อน');
+    }
+
+    const msg = pendingOrders.length > 0
+      ? `ยืนยันเสร็จสิ้นล็อตนี้สำหรับบิลที่ยืนยันสลิปแล้ว ${confirmedOrders.length} บิล?\n\n• ทั้งหมดจะย้ายเข้าแท็บ "✅ สำเร็จ" (เก็บไว้ 30 วัน)\n• บิลที่ยังรอตรวจสลิปอีก ${pendingOrders.length} บิล จะยังค้างรอตรวจอยู่ครับ`
+      : `ยืนยันเสร็จสิ้นล็อตนี้ทั้งหมด ${confirmedOrders.length} บิล?\n\n• ทั้งหมดจะเปลี่ยนเป็น "รับของแล้ว" และย้ายไปแท็บ "✅ สำเร็จ" (เก็บไว้ 30 วัน)`;
+    if (!confirm(msg)) return;
+
+    const lotLabel = 'ล็อต ' + new Date().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' });
+    const nowMs = Date.now();
     try {
-      await setDoc(doc(db, 'coupons', code), {
-        code,
-        type,
-        value,
-        minSpend: Math.max(0, Number(document.getElementById('cp-min').value || 0)),
-        maxUses: Math.max(0, Number(document.getElementById('cp-max').value || 0)),
-        usedCount: 0,
-        active: true,
-        createdAt: serverTimestamp()
-      });
-      document.getElementById('coupon-form').reset();
-      alert(`สร้างโค้ด ${code} เรียบร้อยครับ!`);
+      for (const o of confirmedOrders) {
+        await updateDoc(doc(db, 'orders', o.id), {
+          status: 'delivered',
+          packed: true,
+          completedAtMs: nowMs,
+          completedLot: lotLabel
+        });
+      }
+      localStorage.removeItem('picked_' + state.currentDateKey);
+      alert(`ปิดล็อตเรียบร้อย! ย้าย ${confirmedOrders.length} บิลไปไว้ในแท็บ "✅ สำเร็จ" แล้วครับ`);
     } catch (err) {
-      alert('สร้างโค้ดไม่สำเร็จ: ' + err.message);
+      alert('ปิดล็อตไม่สำเร็จ: ' + err.message);
     }
   },
 
-  async toggleCouponActive(code) {
-    const c = state.coupons.find(x => x.id === code);
-    if (!c) return;
-    await updateDoc(doc(db, 'coupons', code), { active: !c.active });
-  },
-
-  async deleteCoupon(code) {
-    if (!confirm(`ลบโค้ดส่วนลด "${code}"?`)) return;
-    await deleteDoc(doc(db, 'coupons', code));
-  },
-
-  // ---------- แท็บออเดอร์ ----------
+  // ---------- แท็บออเดอร์ (รอตรวจ / ยืนยัน / ยกเลิก) ----------
   setOrderFilter(f) { state.orderFilter = f; this.renderAdminOrders(); },
 
   renderAdminOrders() {
@@ -1727,19 +1785,20 @@ window.app = {
     const listEl = document.getElementById('admin-orders-list');
     if (!listEl) return;
 
-    const activeOrders = state.orders.filter(o => o.status === 'pending' || o.status === 'confirmed');
+    const visibleOrders = state.orders.filter(o => !o.isTrashed && o.status !== 'delivered');
+    const activeOrders = visibleOrders.filter(o => o.status === 'pending' || o.status === 'confirmed');
     const packedActive = activeOrders.filter(o => o.packed).length;
-    summaryEl.textContent = `รอส่งมอบ ${activeOrders.length} บิล · จัดใส่ถุงแล้ว ${packedActive}/${activeOrders.length} บิล`;
+    summaryEl.textContent = `กำลังดำเนินการ ${activeOrders.length} บิล · จัดใส่ถุงแล้ว ${packedActive}/${activeOrders.length} บิล`;
 
     filtersEl.innerHTML = [
-      ['all', 'ทั้งหมด'], ['pending', 'รอตรวจสลิป'], ['unpacked', 'ยังไม่จัดถุง'],
-      ['packed', '🛍️ พร้อมส่งมอบ'], ['delivered', 'รับของแล้ว'], ['cancelled', 'ยกเลิก']
+      ['all', 'ทั้งหมด'], ['pending', 'รอตรวจสลิป'], ['confirmed', 'ยืนยันแล้ว'],
+      ['unpacked', 'ยังไม่จัดถุง'], ['packed', '🛍️ พร้อมส่งมอบ'], ['cancelled', 'ยกเลิก']
     ].map(([k, lbl]) => `
       <button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition ${state.orderFilter === k ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">${lbl}</button>
     `).join('');
 
     const kw = (document.getElementById('admin-orders-search')?.value || '').trim().toLowerCase();
-    const filtered = state.orders.filter(o => {
+    const filtered = visibleOrders.filter(o => {
       const isActive = o.status === 'pending' || o.status === 'confirmed';
       let matchFilter = true;
       if (state.orderFilter === 'unpacked') matchFilter = isActive && !o.packed;
@@ -1757,7 +1816,7 @@ window.app = {
     });
 
     if (!filtered.length) {
-      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ไม่พบออเดอร์ที่ตรงกับเงื่อนไข</div>';
+      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ไม่มีออเดอร์ค้างอยู่ในหมวดนี้ (รายการที่เสร็จแล้วอยู่ในแท็บ "✅ สำเร็จ")</div>';
       return;
     }
 
@@ -1793,11 +1852,115 @@ window.app = {
             ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
             ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white">✅ ยืนยันยอด</button>` : ''}
             ${isActive ? `<button onclick="app.toggleOrderPacked('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl font-medium ${o.packed ? 'bg-violet-100 text-violet-800 border border-violet-300' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${o.packed ? '↩️ ยกเลิกติ๊กถุง' : '🛍️ จัดใส่ถุงแล้ว'}</button>` : ''}
-            ${isActive ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
+            ${o.status === 'confirmed' ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
             ${o.status !== 'cancelled' ? `<button onclick="app.cancelOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200">ยกเลิก & คืนสต็อก</button>` : ''}
+            <button onclick="app.moveOrderToTrash('${o.id}')" class="ml-auto text-xs px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700">🗑️ ลบ</button>
           </div>
         </div>`;
     }).join('');
+  },
+
+  // ---------- แท็บรายการที่สำเร็จ (อยู่ข้างถังขยะ รีเซ็ตทุก 30 วัน) ----------
+  renderAdminCompleted() {
+    const sumEl = document.getElementById('admin-completed-summary');
+    const listEl = document.getElementById('admin-completed-list');
+    if (!listEl) return;
+
+    const completed = state.orders
+      .filter(o => !o.isTrashed && o.status === 'delivered')
+      .sort((a, b) => (b.completedAtMs || b.createdAt?.toMillis?.() || 0) - (a.completedAtMs || a.createdAt?.toMillis?.() || 0));
+
+    const totalSum = completed.reduce((s, o) => s + Number(o.total || 0), 0);
+    sumEl.textContent = `ทั้งหมด ${completed.length} บิล (ยอดรวม ฿${totalSum.toLocaleString()}) · รีเซ็ตอัตโนมัติเมื่อครบ ${RETENTION_DAYS} วัน`;
+
+    const kw = (document.getElementById('admin-completed-search')?.value || '').trim().toLowerCase();
+    const filtered = completed.filter(o =>
+      !kw ||
+      (o.orderCode || '').toLowerCase().includes(kw) ||
+      (o.customerName || '').toLowerCase().includes(kw) ||
+      (o.firstName || '').toLowerCase().includes(kw) ||
+      (o.room || '').toLowerCase().includes(kw) ||
+      (o.completedLot || '').toLowerCase().includes(kw)
+    );
+
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่สำเร็จครับ</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(o => {
+      const doneMs = o.completedAtMs || o.createdAt?.toMillis?.() || Date.now();
+      const daysLeft = getDaysRemaining(doneMs);
+      const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-';
+      return `
+        <div class="bg-white rounded-2xl border border-emerald-200/80 p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-bold text-sm text-emerald-700">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-800">✅ สำเร็จ</span>
+                ${o.completedLot ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-blue-50 text-blue-700">📦 ${escapeHtml(o.completedLot)}</span>` : ''}
+                <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">⏳ เหลือ ${daysLeft} วัน</span>
+              </div>
+              <p class="font-semibold text-sm mt-1">${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}</p>
+              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact)} · 🕒 สั่งเมื่อ ${timeStr}</p>
+            </div>
+            <span class="font-bold text-lg text-slate-900">฿${Number(o.total || 0).toLocaleString()}</span>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 text-xs space-y-1">
+            ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
+            <button onclick="app.revertCompletedOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-medium">↩️ ย้ายกลับหน้าออเดอร์</button>
+            <button onclick="app.moveOrderToTrash('${o.id}')" class="ml-auto text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600">🗑️ ย้ายลงถังขยะ</button>
+          </div>
+        </div>`;
+    }).join('');
+  },
+
+  async revertCompletedOrder(orderId) {
+    if (!confirm('ย้ายออเดอร์นี้กลับไปหน้า "📦 ออเดอร์" (สถานะยืนยันยอดแล้ว)?')) return;
+    await updateDoc(doc(db, 'orders', orderId), { status: 'confirmed', completedAtMs: null, completedLot: '' });
+  },
+
+  async clearAllCompleted() {
+    const completed = state.orders.filter(o => !o.isTrashed && o.status === 'delivered');
+    if (!completed.length) return alert('ไม่มีรายการให้ล้างครับ');
+    if (!confirm(`ย้ายรายการที่สำเร็จทั้งหมด ${completed.length} บิล ลงถังขยะ? (รายได้ของบิลที่ย้ายลงถังขยะจะถูกนำออกจากหน้ากำไรด้วย)`)) return;
+    const nowMs = Date.now();
+    for (const o of completed) {
+      await updateDoc(doc(db, 'orders', o.id), { isTrashed: true, trashedAtMs: nowMs });
+    }
+  },
+
+  // ---------- ถังขยะ: ย้ายลง / กู้คืน / ลบถาวร ----------
+  async moveOrderToTrash(orderId) {
+    const o = state.orders.find(x => x.id === orderId);
+    if (!o) return;
+    const warn = (o.status === 'pending' || o.status === 'confirmed')
+      ? `\n\n⚠️ หมายเหตุ: การย้ายลงถังขยะจะไม่คืนสต็อกอัตโนมัติ (หากเป็นบิลปลอมที่ต้องการคืนสต็อก กรุณากด "ยกเลิก & คืนสต็อก" ก่อนแล้วค่อยลบนะครับ)`
+      : '';
+    if (!confirm(`ย้ายออเดอร์ ${o.orderCode} ลงถังขยะ? (เก็บไว้ 30 วันก่อนลบถาวรอัตโนมัติ)${warn}`)) return;
+    await updateDoc(doc(db, 'orders', orderId), { isTrashed: true, trashedAtMs: Date.now() });
+  },
+
+  async restoreOrder(orderId) {
+    await updateDoc(doc(db, 'orders', orderId), { isTrashed: false, trashedAtMs: null });
+  },
+
+  async permanentDeleteOrder(orderId) {
+    if (!confirm('ลบออเดอร์นี้ถาวรทันที? (ไม่สามารถกู้คืนได้อีก)')) return;
+    await deleteDoc(doc(db, 'orders', orderId));
+  },
+
+  async emptyTrash() {
+    const trashed = state.orders.filter(o => !!o.isTrashed);
+    if (!trashed.length) return alert('ถังขยะว่างอยู่แล้วครับ');
+    if (!confirm(`ลบออเดอร์ทั้งหมด ${trashed.length} บิล ในถังขยะออกถาวรทันที?`)) return;
+    for (const o of trashed) {
+      await deleteDoc(doc(db, 'orders', o.id));
+    }
   },
 
   async toggleOrderPacked(orderId) {
@@ -1812,7 +1975,12 @@ window.app = {
     document.getElementById('slip-modal').classList.remove('hidden');
   },
   async updateOrderStatus(orderId, status) {
-    await updateDoc(doc(db, 'orders', orderId), { status });
+    const payload = { status };
+    if (status === 'delivered') {
+      payload.completedAtMs = Date.now();
+      payload.packed = true;
+    }
+    await updateDoc(doc(db, 'orders', orderId), payload);
   },
   async cancelOrder(orderId) {
     const o = state.orders.find(x => x.id === orderId);
@@ -1851,7 +2019,7 @@ window.app = {
     }
   },
 
-  // ---------- สมาชิก ----------
+  // ---------- แอดมินดู/แก้ไขข้อมูลส่วนตัวสมาชิก & รีเซ็ตรหัสผ่าน ----------
   renderAdminMembers() {
     const countEl = document.getElementById('admin-members-count');
     const listEl = document.getElementById('admin-members-list');
@@ -1863,7 +2031,8 @@ window.app = {
       (m.nickname || '').toLowerCase().includes(kw) ||
       (m.firstName || '').toLowerCase().includes(kw) ||
       (m.classRoom || '').toLowerCase().includes(kw) ||
-      (m.studentId || '').toLowerCase().includes(kw)
+      (m.studentId || '').toLowerCase().includes(kw) ||
+      (m.email || '').toLowerCase().includes(kw)
     );
     countEl.textContent = `ทั้งหมด ${state.members.length} คน`;
 
@@ -1872,7 +2041,7 @@ window.app = {
       return;
     }
     listEl.innerHTML = list.map(m => `
-      <div class="bg-white rounded-2xl border p-3.5 flex items-center justify-between gap-3">
+      <div class="bg-white rounded-2xl border p-3.5 flex items-center justify-between gap-2.5">
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-10 h-10 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden shrink-0 text-lg border border-orange-200">
             ${renderAvatarContent(m.photoData, '👤')}
@@ -1885,12 +2054,117 @@ window.app = {
             <p class="text-xs text-slate-500 mt-0.5 truncate">รหัส ${escapeHtml(m.studentId)} · ${escapeHtml(m.contact)} · ${escapeHtml(m.email)}</p>
           </div>
         </div>
-        <button onclick="app.deleteMember('${m.id}')" class="shrink-0 text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100">ลบ</button>
+        <div class="flex items-center gap-1.5 shrink-0">
+          <button onclick="app.openAdminMemberModal('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium">👁️ ดู/แก้</button>
+          <button onclick="app.deleteMember('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100">ลบ</button>
+        </div>
       </div>`).join('');
   },
+
+  openAdminMemberModal(uid) {
+    const m = state.members.find(x => x.id === uid);
+    if (!m) return;
+    state.editingMemberEmail = m.email || '';
+
+    const memberOrders = state.orders.filter(o => !o.isTrashed && o.userId === uid && (o.status === 'confirmed' || o.status === 'delivered'));
+    const totalSpent = memberOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+
+    document.getElementById('adm-mem-uid').value = m.id;
+    document.getElementById('adm-mem-avatar').innerHTML = renderAvatarContent(m.photoData, '👤');
+    document.getElementById('adm-mem-email').textContent = m.email || 'ไม่มีข้อมูลอีเมล';
+    document.getElementById('adm-mem-stats').textContent = `สั่งซื้อสำเร็จแล้ว ${memberOrders.length} บิล · ยอดรวม ฿${totalSpent.toLocaleString()}`;
+    document.getElementById('adm-mem-remove-photo-btn').classList.toggle('hidden', !(m.photoData && m.photoData.startsWith('data:image/')));
+
+    document.getElementById('adm-mem-nickname').value = m.nickname || '';
+    document.getElementById('adm-mem-firstname').value = m.firstName || '';
+    document.getElementById('adm-mem-grade').value = m.grade || 'ม.5';
+    document.getElementById('adm-mem-room').value = m.room || '';
+    document.getElementById('adm-mem-student-id').value = m.studentId || '';
+    document.getElementById('adm-mem-contact').value = m.contact || '';
+
+    document.getElementById('admin-member-modal').classList.remove('hidden');
+  },
+
+  closeAdminMemberModal() { document.getElementById('admin-member-modal').classList.add('hidden'); },
+
+  async saveAdminMemberEdit(e) {
+    e.preventDefault();
+    const uid = document.getElementById('adm-mem-uid').value;
+    if (!uid) return;
+    const grade = document.getElementById('adm-mem-grade').value;
+    const room = document.getElementById('adm-mem-room').value.trim();
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        nickname: document.getElementById('adm-mem-nickname').value.trim(),
+        firstName: document.getElementById('adm-mem-firstname').value.trim(),
+        grade,
+        room,
+        classRoom: `${grade}/${room}`,
+        studentId: document.getElementById('adm-mem-student-id').value.trim(),
+        contact: document.getElementById('adm-mem-contact').value.trim(),
+        updatedAt: serverTimestamp()
+      });
+      alert('บันทึกการแก้ไขข้อมูลสมาชิกเรียบร้อยครับ!');
+      this.closeAdminMemberModal();
+    } catch (err) {
+      alert('แก้ไขไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  async adminClearMemberAvatar() {
+    const uid = document.getElementById('adm-mem-uid').value;
+    if (!uid || !confirm('ลบรูปโปรไฟล์ของสมาชิกคนนี้?')) return;
+    try {
+      await updateDoc(doc(db, 'users', uid), { photoData: '' });
+      document.getElementById('adm-mem-avatar').innerHTML = '👤';
+      document.getElementById('adm-mem-remove-photo-btn').classList.add('hidden');
+    } catch (err) {
+      alert('ลบรูปไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  async adminSendPasswordReset() {
+    if (!state.editingMemberEmail) return alert('สมาชิกคนนี้ไม่มีข้อมูลอีเมลในระบบครับ');
+    if (!confirm(`ส่งลิงก์รีเซ็ตรหัสผ่านไปที่อีเมล ${state.editingMemberEmail}?`)) return;
+    try {
+      await sendPasswordResetEmail(auth, state.editingMemberEmail);
+      alert(`ส่งลิงก์รีเซ็ตรหัสผ่านไปที่ ${state.editingMemberEmail} เรียบร้อยแล้วครับ! แจ้งให้เพื่อนเปิดดูในกล่องขาเข้าหรือ Spam ได้เลย`);
+    } catch (err) {
+      alert('ส่งลิงก์ไม่สำเร็จ: ' + err.message);
+    }
+  },
+
   async deleteMember(uid) {
     if (!confirm('ลบข้อมูลสมาชิกคนนี้ออกจากระบบ?')) return;
     await deleteDoc(doc(db, 'users', uid));
+  },
+
+  // ---------- โค้ดส่วนลด ----------
+  async saveCoupon(e) {
+    e.preventDefault();
+    const code = document.getElementById('cp-code').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (!code) return alert('กรุณาตั้งรหัสโค้ดเป็นภาษาอังกฤษหรือตัวเลขครับ');
+    const type = document.getElementById('cp-type').value;
+    const value = Number(document.getElementById('cp-value').value);
+    if (type === 'percent' && value > 100) return alert('ส่วนลดเปอร์เซ็นต์ต้องไม่เกิน 100% ครับ');
+
+    try {
+      await setDoc(doc(db, 'coupons', code), {
+        code, type, value,
+        minSpend: Math.max(0, Number(document.getElementById('cp-min').value || 0)),
+        maxUses: Math.max(0, Number(document.getElementById('cp-max').value || 0)),
+        usedCount: 0, active: true, createdAt: serverTimestamp()
+      });
+      document.getElementById('coupon-form').reset();
+      alert(`สร้างโค้ด ${code} เรียบร้อยครับ!`);
+    } catch (err) { alert('สร้างโค้ดไม่สำเร็จ: ' + err.message); }
+  },
+  async toggleCouponActive(code) {
+    const c = state.coupons.find(x => x.id === code);
+    if (c) await updateDoc(doc(db, 'coupons', code), { active: !c.active });
+  },
+  async deleteCoupon(code) {
+    if (confirm(`ลบโค้ดส่วนลด "${code}"?`)) await deleteDoc(doc(db, 'coupons', code));
   },
 
   // ---------- ประเภทสินค้า ----------
@@ -1937,7 +2211,7 @@ window.app = {
     } catch (err) { alert('ลบหมวดหมู่ไม่สำเร็จ: ' + err.message); }
   },
 
-  // ---------- จัดการสินค้า & ราคาทุน ----------
+  // ---------- สินค้า & ราคาทุน ----------
   async handleProductImageSelect(e) {
     const file = e.target.files[0];
     if (!file) return;
@@ -1971,20 +2245,11 @@ window.app = {
 
     try {
       let prodId = id;
-      if (id) {
-        await updateDoc(doc(db, 'products', id), data);
-      } else {
-        const ref = await addDoc(collection(db, 'products'), data);
-        prodId = ref.id;
-      }
-      // บันทึกราคาทุนแยกไว้ในเอกสารเฉพาะแอดมิน
-      if (costRaw !== '') {
-        await setDoc(doc(db, 'settings', 'costs'), { [prodId]: Number(costRaw) }, { merge: true });
-      }
+      if (id) await updateDoc(doc(db, 'products', id), data);
+      else { const ref = await addDoc(collection(db, 'products'), data); prodId = ref.id; }
+      if (costRaw !== '') await setDoc(doc(db, 'settings', 'costs'), { [prodId]: Number(costRaw) }, { merge: true });
       this.resetProductForm();
-    } catch (err) {
-      alert('บันทึกไม่สำเร็จ: ' + err.message);
-    }
+    } catch (err) { alert('บันทึกไม่สำเร็จ: ' + err.message); }
   },
   editProduct(id) {
     const p = state.products.find(x => x.id === id);
@@ -2030,12 +2295,10 @@ window.app = {
   },
   async adjustStock(id, delta) {
     const p = state.products.find(x => x.id === id);
-    if (!p) return;
-    await updateDoc(doc(db, 'products', id), { stock: Math.max(0, p.stock + delta) });
+    if (p) await updateDoc(doc(db, 'products', id), { stock: Math.max(0, p.stock + delta) });
   },
   async deleteProduct(id) {
-    if (!confirm('ลบสินค้านี้ออกจากร้าน?')) return;
-    await deleteDoc(doc(db, 'products', id));
+    if (confirm('ลบสินค้านี้ออกจากร้าน?')) await deleteDoc(doc(db, 'products', id));
   },
   async seedSampleProducts() {
     if (!confirm('เพิ่มสินค้าตัวอย่าง 6 รายการลงฐานข้อมูล?')) return;
@@ -2065,22 +2328,16 @@ window.app = {
     if (!url) return alert('กรุณาวางลิงก์ Discord Webhook URL ก่อนกดทดสอบครับ');
     try {
       const ok = await sendDiscordNotification(url, {
-        shopName: state.settings.shopName,
-        orderCode: 'TEST-001',
-        customerName: 'ทดสอบระบบ',
-        firstName: 'แอดมิน',
-        studentId: '00000',
-        room: 'ม.5/1',
-        contact: 'ทดสอบแจ้งเตือน',
+        shopName: state.settings.shopName, orderCode: 'TEST-001',
+        customerName: 'ทดสอบระบบ', firstName: 'แอดมิน', studentId: '00000',
+        room: 'ม.5/1', contact: 'ทดสอบแจ้งเตือน',
         pickup: state.settings.pickupLocation || 'ห้อง ม.5/1',
         note: 'หากเห็นข้อความนี้แสดงว่าเชื่อมต่อ Discord สำเร็จ 100%!',
-        items: [{ name: 'มาม่าหมูสับ (ทดสอบ)', price: 8, qty: 2 }],
-        total: 16
+        items: [{ name: 'มาม่าหมูสับ (ทดสอบ)', price: 8, qty: 2 }], total: 16
       });
       alert(ok ? 'ส่งข้อความทดสอบเข้า Discord สำเร็จ! เช็กในห้องแชทได้เลยครับ' : 'ส่งไม่สำเร็จ กรุณาเช็กลิงก์ Webhook อีกครั้งครับ');
     } catch { alert('เชื่อมต่อ Discord ไม่ได้ กรุณาตรวจสอบลิงก์ Webhook ครับ'); }
   },
-
   async saveSettings(e) {
     e.preventDefault();
     try {
