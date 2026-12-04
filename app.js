@@ -11,7 +11,10 @@ import {
   onSnapshot, query, where, orderBy, runTransaction, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, ADMIN_UID } from "./config.js";
-import { escapeHtml, generatePromptPayPayload, compressImage, compressAvatar } from "./utils.js";
+import {
+  escapeHtml, generatePromptPayPayload, compressImage, compressAvatar,
+  compressProductImage, getBangkokNow, formatCountdown, sendDiscordNotification
+} from "./utils.js";
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -21,7 +24,8 @@ const state = {
   isAdmin: false,
   authMode: 'login',
   pendingCheckout: false,
-  avatarDraft: undefined, // undefined = ไม่เปลี่ยน, '' = ลบรูป, 'data:image/...' = รูปใหม่
+  avatarDraft: undefined,
+  productImageDraft: undefined,
   products: [],
   orders: [],
   myOrders: [],
@@ -32,7 +36,11 @@ const state = {
   slipBase64: '',
   adminTab: 'picking',
   orderFilter: 'all',
-  unsubs: { orders: null, members: null, profile: null, myOrders: null },
+  currentDateKey: getBangkokNow().dateKey,
+  dailyStats: { orderCount: 0, itemCount: 0 },
+  discordWebhookUrl: '',
+  lastCanOrder: null,
+  unsubs: { orders: null, members: null, profile: null, myOrders: null, integrations: null, dailyStats: null },
   settings: {
     shopName: 'ร้านชำห้อง 5/1',
     promptpayId: '0800000000',
@@ -41,15 +49,180 @@ const state = {
     inviteCode: 'PRY501',
     cutoffNote: 'ปิดรับออเดอร์ 21.00 น. มารับของพรุ่งนี้ที่ห้อง ม.5/1',
     isOpen: true,
+    autoCutoffEnabled: false,
+    openTime: '06:00',
+    cutoffTime: '21:00',
+    dailyOrderCap: 0,
+    dailyItemCap: 0,
     categories: ['มาม่าดิบ', 'ขนมขบเคี้ยว', 'เครื่องเขียน', 'อื่นๆ']
   }
 };
 
 function clearUserListeners() {
-  Object.keys(state.unsubs).forEach(k => {
+  ['orders', 'members', 'profile', 'myOrders', 'integrations'].forEach(k => {
     if (state.unsubs[k]) { state.unsubs[k](); state.unsubs[k] = null; }
   });
 }
+
+function parseTimeToSeconds(hhmm, fallbackSec) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+  if (!m) return fallbackSec;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60;
+}
+
+// ตรวจสอบสถานะเปิด-ปิดร้านรวมทั้งหมด (สวิตช์หลัก + เวลาตัดรอบ + โควตารายวัน)
+function getShopAvailability() {
+  const s = state.settings;
+  const stats = state.dailyStats;
+  const now = getBangkokNow();
+
+  if (!s.isOpen) {
+    return {
+      canOrder: false,
+      badgeText: 'ปิดรอบชั่วคราว',
+      badgeClass: 'bg-rose-100 text-rose-700',
+      closedTitle: '⏸️ ปิดรับออเดอร์ชั่วคราว:',
+      closedDesc: ' ตอนนี้ร้านปิดรอบรับออเดอร์แล้ว สามารถดูรายการสินค้าไว้ก่อนและกลับมาสั่งรอบถัดไปได้เลยครับ',
+      countdownText: ''
+    };
+  }
+
+  let countdownText = '';
+  if (s.autoCutoffEnabled) {
+    const openSec = parseTimeToSeconds(s.openTime, 6 * 3600);
+    const cutoffSec = parseTimeToSeconds(s.cutoffTime, 21 * 3600);
+    let inWindow = false;
+    let remainingSec = 0;
+
+    if (openSec < cutoffSec) {
+      inWindow = now.totalSeconds >= openSec && now.totalSeconds < cutoffSec;
+      remainingSec = cutoffSec - now.totalSeconds;
+    } else if (openSec > cutoffSec) {
+      inWindow = now.totalSeconds >= openSec || now.totalSeconds < cutoffSec;
+      remainingSec = now.totalSeconds < cutoffSec
+        ? (cutoffSec - now.totalSeconds)
+        : (86400 - now.totalSeconds + cutoffSec);
+    } else {
+      inWindow = true;
+    }
+
+    if (!inWindow) {
+      return {
+        canOrder: false,
+        badgeText: `ตัดรอบแล้ว (${s.cutoffTime} น.)`,
+        badgeClass: 'bg-rose-100 text-rose-700',
+        closedTitle: `🌙 หมดเวลารับออเดอร์รอบนี้แล้ว (ตัดรอบ ${s.cutoffTime} น.):`,
+        closedDesc: ` ระบบจะเปิดรับรอบใหม่อัตโนมัติเวลา ${s.openTime} น. ครับ`,
+        countdownText: `⏰ นอกเวลารับออเดอร์ (เปิด ${s.openTime} – ${s.cutoffTime} น.)`
+      };
+    }
+    countdownText = `⏳ ปิดรับในอีก ${formatCountdown(remainingSec)} (ตัดรอบ ${s.cutoffTime} น.)`;
+  }
+
+  const orderCap = Number(s.dailyOrderCap || 0);
+  const itemCap = Number(s.dailyItemCap || 0);
+  if (orderCap > 0 && stats.orderCount >= orderCap) {
+    return {
+      canOrder: false,
+      badgeText: 'โควตาวันนี้เต็มแล้ว',
+      badgeClass: 'bg-amber-100 text-amber-800',
+      closedTitle: '🎒 โควตาออเดอร์วันนี้เต็มแล้ว:',
+      closedDesc: ` วันนี้รับครบ ${orderCap} บิลแล้ว เดี๋ยวหิ้วไปห้องไม่ไหว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
+      countdownText
+    };
+  }
+  if (itemCap > 0 && stats.itemCount >= itemCap) {
+    return {
+      canOrder: false,
+      badgeText: 'โควตาชิ้นเต็มแล้ว',
+      badgeClass: 'bg-amber-100 text-amber-800',
+      closedTitle: '🎒 โควตาจำนวนชิ้นวันนี้เต็มแล้ว:',
+      closedDesc: ` วันนี้รับครบ ${itemCap} ชิ้นแล้ว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
+      countdownText
+    };
+  }
+
+  return {
+    canOrder: true,
+    badgeText: 'เปิดรับออเดอร์',
+    badgeClass: 'bg-emerald-100 text-emerald-700',
+    closedTitle: '',
+    closedDesc: '',
+    countdownText
+  };
+}
+
+function updateLiveAvailabilityUI(forceRenderProducts = false) {
+  const avail = getShopAvailability();
+  const s = state.settings;
+  const stats = state.dailyStats;
+
+  const badge = document.getElementById('header-status-badge');
+  const closedBanner = document.getElementById('closed-banner');
+  badge.textContent = avail.badgeText;
+  badge.className = `text-[11px] font-medium px-2 py-0.5 rounded-full shrink-0 ${avail.badgeClass}`;
+
+  if (avail.canOrder) {
+    closedBanner.classList.add('hidden');
+  } else {
+    document.getElementById('closed-banner-title').textContent = avail.closedTitle;
+    document.getElementById('closed-banner-desc').textContent = avail.closedDesc;
+    closedBanner.classList.remove('hidden');
+  }
+
+  // แถบนับถอยหลัง + โควตารายวัน
+  const liveBar = document.getElementById('storefront-live-bar');
+  const countdownPill = document.getElementById('live-countdown-pill');
+  const quotaPill = document.getElementById('live-quota-pill');
+
+  if (avail.countdownText) {
+    countdownPill.textContent = avail.countdownText;
+    countdownPill.classList.remove('hidden');
+  } else {
+    countdownPill.classList.add('hidden');
+  }
+
+  const orderCap = Number(s.dailyOrderCap || 0);
+  const itemCap = Number(s.dailyItemCap || 0);
+  const quotaParts = [];
+  if (orderCap > 0) quotaParts.push(`เหลือ ${Math.max(0, orderCap - stats.orderCount)}/${orderCap} บิล`);
+  if (itemCap > 0) quotaParts.push(`เหลือ ${Math.max(0, itemCap - stats.itemCount)}/${itemCap} ชิ้น`);
+
+  if (quotaParts.length) {
+    quotaPill.textContent = `🎒 โควตาวันนี้: ${quotaParts.join(' · ')}`;
+    quotaPill.classList.remove('hidden');
+  } else {
+    quotaPill.classList.add('hidden');
+  }
+
+  liveBar.classList.toggle('hidden', !avail.countdownText && !quotaParts.length);
+
+  if (forceRenderProducts || state.lastCanOrder !== avail.canOrder) {
+    state.lastCanOrder = avail.canOrder;
+    window.app.renderProducts();
+    updateCartBar();
+  }
+}
+
+function subscribeDailyStats(dateKey) {
+  if (state.unsubs.dailyStats) state.unsubs.dailyStats();
+  state.currentDateKey = dateKey;
+  state.unsubs.dailyStats = onSnapshot(doc(db, 'dailyStats', dateKey), (snap) => {
+    state.dailyStats = snap.exists()
+      ? { orderCount: Number(snap.data().orderCount || 0), itemCount: Number(snap.data().itemCount || 0) }
+      : { orderCount: 0, itemCount: 0 };
+    updateLiveAvailabilityUI();
+  });
+}
+
+// นาฬิกานับถอยหลังทุก 1 วินาที (และสลับวันอัตโนมัติตอนเที่ยงคืนเวลาไทย)
+setInterval(() => {
+  const nowKey = getBangkokNow().dateKey;
+  if (nowKey !== state.currentDateKey) {
+    subscribeDailyStats(nowKey);
+  }
+  updateLiveAvailabilityUI();
+}, 1000);
 
 function renderAvatarContent(photoData, fallbackIcon = '👤') {
   if (photoData && typeof photoData === 'string' && photoData.startsWith('data:image/')) {
@@ -57,6 +230,44 @@ function renderAvatarContent(photoData, fallbackIcon = '👤') {
   }
   return fallbackIcon;
 }
+
+function getBadgeStyle(badge) {
+  if (!badge) return '';
+  if (badge.includes('ขายดี')) return 'bg-rose-500 text-white';
+  if (badge.includes('มาใหม่')) return 'bg-emerald-500 text-white';
+  if (badge.includes('แนะนำ')) return 'bg-amber-500 text-white';
+  if (badge.includes('พิเศษ')) return 'bg-violet-600 text-white';
+  return 'bg-slate-800 text-white';
+}
+
+function renderProductMedia(p, heightClass = 'h-32') {
+  const badgeHtml = p.badge
+    ? `<span class="absolute top-2 left-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
+    : '';
+
+  let mediaHtml = '';
+  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
+    mediaHtml = `<img src="${p.photoData}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+  } else if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
+    mediaHtml = `<img src="${escapeHtml(p.icon.trim())}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+  } else {
+    mediaHtml = `<div class="w-full ${heightClass} rounded-xl bg-orange-50/70 flex items-center justify-center text-5xl">${escapeHtml(p.icon || '📦')}</div>`;
+  }
+  return `<div class="relative">${badgeHtml}${mediaHtml}</div>`;
+}
+
+function renderProductThumb(p) {
+  if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
+    return `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
+  }
+  if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
+    return `<img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-cover" alt="">`;
+  }
+  return escapeHtml(p.icon || '📦');
+}
+
+// เริ่มฟังโควตารายวันทันที
+subscribeDailyStats(state.currentDateKey);
 
 // ---------- ระบบ Auth & ฟังข้อมูลแบบ Real-time ----------
 onAuthStateChanged(auth, (user) => {
@@ -67,18 +278,25 @@ onAuthStateChanged(auth, (user) => {
   state.orders = [];
   state.myOrders = [];
   state.members = [];
+  state.discordWebhookUrl = '';
 
   if (!state.user) {
     updateMemberHeaderUI();
     return;
   }
 
+  // โหลดลิงก์ Discord Webhook (อ่านได้เฉพาะสมาชิกที่ล็อกอินแล้ว)
+  state.unsubs.integrations = onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
+    state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
+    const input = document.getElementById('set-discord-webhook');
+    if (input) input.value = state.discordWebhookUrl;
+  });
+
   // ฟังโปรไฟล์สมาชิกของตัวเอง
   state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
     state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     updateMemberHeaderUI();
 
-    // อัปเดตหน้าต่างดูโปรไฟล์ทันทีถ้ากำลังเปิดอยู่
     if (state.userProfile && !document.getElementById('profile-view-section').classList.contains('hidden')) {
       renderProfileView();
     }
@@ -108,7 +326,7 @@ onAuthStateChanged(auth, (user) => {
     state.unsubs.orders = onSnapshot(ordQ, (snap) => {
       state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       renderPickingList();
-      renderAdminOrders();
+      window.app.renderAdminOrders();
     });
     state.unsubs.members = onSnapshot(collection(db, 'users'), (snap) => {
       state.members = snap.docs
@@ -204,18 +422,6 @@ function applySettingsToUI() {
   document.getElementById('success-pickup-note').textContent =
     `พรุ่งนี้มารับของที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"`;
 
-  const badge = document.getElementById('header-status-badge');
-  const closedBanner = document.getElementById('closed-banner');
-  if (s.isOpen) {
-    badge.textContent = 'เปิดรับออเดอร์';
-    badge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0';
-    closedBanner.classList.add('hidden');
-  } else {
-    badge.textContent = 'ปิดรอบชั่วคราว';
-    badge.className = 'text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 shrink-0';
-    closedBanner.classList.remove('hidden');
-  }
-
   document.getElementById('set-shop-name').value = s.shopName || '';
   document.getElementById('set-pickup-location').value = s.pickupLocation || '';
   document.getElementById('set-invite-code').value = s.inviteCode || '';
@@ -223,6 +429,13 @@ function applySettingsToUI() {
   document.getElementById('set-promptpay-name').value = s.promptpayName || '';
   document.getElementById('set-cutoff-note').value = s.cutoffNote || '';
   document.getElementById('set-is-open').checked = !!s.isOpen;
+  document.getElementById('set-auto-cutoff').checked = !!s.autoCutoffEnabled;
+  document.getElementById('set-open-time').value = s.openTime || '06:00';
+  document.getElementById('set-cutoff-time').value = s.cutoffTime || '21:00';
+  document.getElementById('set-daily-order-cap').value = Number(s.dailyOrderCap || 0);
+  document.getElementById('set-daily-item-cap').value = Number(s.dailyItemCap || 0);
+
+  updateLiveAvailabilityUI(true);
 }
 
 function renderCategories() {
@@ -267,13 +480,6 @@ function renderAdminCategories() {
   }
 }
 
-function renderIcon(icon) {
-  if (icon && /^https?:\/\//i.test(icon.trim())) {
-    return `<img src="${escapeHtml(icon.trim())}" class="w-full h-28 object-cover rounded-xl bg-slate-100" alt="">`;
-  }
-  return `<div class="w-full h-28 rounded-xl bg-orange-50/70 flex items-center justify-center text-5xl">${escapeHtml(icon || '📦')}</div>`;
-}
-
 function updateCartBar() {
   let totalQty = 0, totalPrice = 0;
   for (const [id, qty] of Object.entries(state.cart)) {
@@ -284,7 +490,8 @@ function updateCartBar() {
     totalPrice += state.cart[id] * p.price;
   }
   const bar = document.getElementById('cart-bar');
-  if (totalQty > 0 && state.settings.isOpen && !document.getElementById('storefront-view').classList.contains('hidden')) {
+  const avail = getShopAvailability();
+  if (totalQty > 0 && avail.canOrder && !document.getElementById('storefront-view').classList.contains('hidden')) {
     bar.classList.remove('hidden');
     document.getElementById('cart-count-badge').textContent = totalQty;
     document.getElementById('cart-total-text').textContent = `฿${totalPrice.toLocaleString()}`;
@@ -295,7 +502,7 @@ function updateCartBar() {
 
 const statusMap = {
   pending: { label: 'รอตรวจสลิป', cls: 'bg-amber-100 text-amber-800' },
-  confirmed: { label: 'ยืนยันยอดแล้ว (รอรับของ)', cls: 'bg-blue-100 text-blue-800' },
+  confirmed: { label: 'ยืนยันยอดแล้ว', cls: 'bg-blue-100 text-blue-800' },
   delivered: { label: 'รับของแล้ว', cls: 'bg-emerald-100 text-emerald-800' },
   cancelled: { label: 'ยกเลิกแล้ว', cls: 'bg-rose-100 text-rose-700' }
 };
@@ -310,19 +517,28 @@ function renderMyOrders() {
   box.innerHTML = state.myOrders.map(o => {
     const st = statusMap[o.status] || statusMap.pending;
     const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
+    const isActive = o.status === 'pending' || o.status === 'confirmed';
     return `
-      <div class="border rounded-2xl p-3.5 space-y-2 bg-slate-50/70">
-        <div class="flex items-center justify-between gap-2">
+      <div class="border rounded-2xl p-3.5 space-y-2.5 bg-slate-50/70">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
-          <span class="text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            ${isActive && o.packed ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดถุงพร้อมรับแล้ว</span>` : ''}
+            <span class="text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+          </div>
         </div>
         <p class="text-xs text-slate-500">🕒 ${timeStr} · 📍 ${escapeHtml(o.pickup || 'ห้อง ม.5/1')}</p>
         <div class="bg-white rounded-xl p-2.5 text-xs space-y-1 border border-slate-100">
           ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
         </div>
-        <div class="flex justify-between items-center text-sm font-bold pt-1">
-          <span class="text-xs font-normal text-slate-500">${o.note ? '📝 ' + escapeHtml(o.note) : ''}</span>
-          <span>รวม ฿${Number(o.total || 0).toLocaleString()}</span>
+        <div class="flex justify-between items-center pt-1 gap-2">
+          <div class="min-w-0">
+            <p class="text-sm font-bold text-slate-900">รวม ฿${Number(o.total || 0).toLocaleString()}</p>
+            ${o.note ? `<p class="text-[11px] text-slate-500 truncate">📝 ${escapeHtml(o.note)}</p>` : ''}
+          </div>
+          <button onclick="app.reorder('${o.id}')" class="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
+            🔁 สั่งซ้ำบิลนี้
+          </button>
         </div>
       </div>`;
   }).join('');
@@ -332,6 +548,7 @@ function renderMyOrders() {
 function renderPickingList() {
   const box = document.getElementById('admin-tab-picking');
   const activeOrders = state.orders.filter(o => o.status === 'pending' || o.status === 'confirmed');
+  const packedCount = activeOrders.filter(o => o.packed).length;
   const totals = {};
   let sumMoney = 0;
   activeOrders.forEach(o => {
@@ -340,19 +557,23 @@ function renderPickingList() {
       totals[it.name] = (totals[it.name] || 0) + Number(it.qty || 0);
     });
   });
-  const todayKey = 'picked_' + new Date().toISOString().slice(0, 10);
+  const todayKey = 'picked_' + state.currentDateKey;
   const pickedMap = JSON.parse(localStorage.getItem(todayKey) || '{}');
   const entries = Object.entries(totals).sort((a, b) => b[1] - a[1]);
 
   box.innerHTML = `
-    <div class="grid grid-cols-2 gap-3">
-      <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">ออเดอร์ที่รอส่งมอบ</p>
-        <p class="text-2xl font-bold text-slate-900">${activeOrders.length} <span class="text-sm font-normal">บิล</span></p>
+    <div class="grid grid-cols-3 gap-2.5">
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">รอส่งมอบ</p>
+        <p class="text-xl sm:text-2xl font-bold text-slate-900">${activeOrders.length} <span class="text-xs font-normal">บิล</span></p>
       </div>
-      <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">ยอดรวมรอบนี้</p>
-        <p class="text-2xl font-bold text-orange-600">฿${sumMoney.toLocaleString()}</p>
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">จัดใส่ถุงแล้ว</p>
+        <p class="text-xl sm:text-2xl font-bold text-violet-600">${packedCount}/${activeOrders.length}</p>
+      </div>
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">ยอดรวมรอบนี้</p>
+        <p class="text-xl sm:text-2xl font-bold text-orange-600">฿${sumMoney.toLocaleString()}</p>
       </div>
     </div>
     <div class="bg-white p-4 rounded-2xl border space-y-2">
@@ -372,51 +593,6 @@ function renderPickingList() {
     </div>`;
 }
 
-function renderAdminOrders() {
-  const box = document.getElementById('admin-tab-orders');
-  const filtered = state.orderFilter === 'all' ? state.orders : state.orders.filter(o => o.status === state.orderFilter);
-  const filterBtns = [
-    ['all', 'ทั้งหมด'], ['pending', 'รอตรวจสลิป'], ['confirmed', 'ยืนยันแล้ว'], ['delivered', 'รับของแล้ว'], ['cancelled', 'ยกเลิก']
-  ].map(([k, lbl]) => `
-    <button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 ${state.orderFilter === k ? 'bg-slate-900 text-white' : 'bg-white border text-slate-600'}">${lbl}</button>
-  `).join('');
-
-  box.innerHTML = `
-    <div class="flex gap-2 overflow-x-auto no-scrollbar pb-1">${filterBtns}</div>
-    ${filtered.length === 0 ? '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ไม่มีออเดอร์ในหมวดนี้</div>' :
-      filtered.map(o => {
-        const st = statusMap[o.status] || statusMap.pending;
-        const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
-        return `
-          <div class="bg-white rounded-2xl border p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
-                  <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
-                </div>
-                <p class="font-semibold text-sm mt-1">
-                  ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}
-                  ${o.studentId ? `<span class="text-xs font-normal text-slate-400">· รหัส ${escapeHtml(o.studentId)}</span>` : ''}
-                </p>
-                <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact)} · 🕒 ${timeStr}</p>
-                ${o.note ? `<p class="text-xs text-amber-700 mt-0.5">📝 ${escapeHtml(o.note)}</p>` : ''}
-              </div>
-              <span class="font-bold text-lg text-slate-900">฿${Number(o.total || 0).toLocaleString()}</span>
-            </div>
-            <div class="bg-slate-50 rounded-xl p-2.5 text-xs space-y-1">
-              ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
-            </div>
-            <div class="flex flex-wrap items-center gap-2 pt-1">
-              ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
-              ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 text-white">✅ ยืนยันยอด</button>` : ''}
-              ${o.status === 'confirmed' || o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 text-white">🎒 มารับของแล้ว</button>` : ''}
-              ${o.status !== 'cancelled' ? `<button onclick="app.cancelOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200">↩️ ยกเลิก & คืนสต็อก</button>` : ''}
-            </div>
-          </div>`;
-      }).join('')}`;
-}
-
 function renderAdminStock() {
   const box = document.getElementById('admin-stock-list');
   if (!state.products.length) {
@@ -424,14 +600,22 @@ function renderAdminStock() {
     return;
   }
   box.innerHTML = state.products.map(p => `
-    <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2">
-      <div class="min-w-0">
-        <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
-        <p class="text-xs text-slate-500">${escapeHtml(p.category)} · ฿${p.price} · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong></p>
+    <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-12 h-12 rounded-xl bg-orange-50/70 border border-slate-100 flex items-center justify-center overflow-hidden text-2xl shrink-0">
+          ${renderProductThumb(p)}
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
+            ${p.badge ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>` : ''}
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(p.category)} · ฿${p.price} · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong></p>
+        </div>
       </div>
-      <div class="flex items-center gap-1.5 shrink-0">
-        <button onclick="app.adjustStock('${p.id}', -1)" class="w-8 h-8 rounded-lg bg-slate-100 font-bold">-</button>
-        <button onclick="app.adjustStock('${p.id}', 1)" class="w-8 h-8 rounded-lg bg-slate-100 font-bold">+</button>
+      <div class="flex items-center gap-1 shrink-0">
+        <button onclick="app.adjustStock('${p.id}', -1)" class="w-7 h-8 rounded-lg bg-slate-100 font-bold">-</button>
+        <button onclick="app.adjustStock('${p.id}', 1)" class="w-7 h-8 rounded-lg bg-slate-100 font-bold">+</button>
         <button onclick="app.adjustStock('${p.id}', 5)" class="px-2 h-8 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">+5</button>
         <button onclick="app.editProduct('${p.id}')" class="px-2.5 h-8 rounded-lg bg-blue-50 text-blue-700 text-xs">แก้</button>
         <button onclick="app.deleteProduct('${p.id}')" class="px-2.5 h-8 rounded-lg bg-rose-50 text-rose-600 text-xs">ลบ</button>
@@ -458,21 +642,22 @@ window.app = {
       grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-400 text-sm">ไม่พบสินค้าในหมวดนี้</div>';
       return;
     }
+    const avail = getShopAvailability();
     grid.innerHTML = list.map(p => {
       const inCart = state.cart[p.id] || 0;
       const out = p.stock <= 0;
       return `
         <div class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col justify-between gap-2 ${out ? 'opacity-60' : ''}">
           <div>
-            ${renderIcon(p.icon)}
+            ${renderProductMedia(p, 'h-32')}
             <p class="font-semibold text-sm text-slate-900 mt-2 line-clamp-2">${escapeHtml(p.name)}</p>
             <div class="flex items-center justify-between mt-1">
               <span class="font-bold text-orange-600">฿${p.price}</span>
               <span class="text-[11px] ${out ? 'text-rose-500 font-semibold' : 'text-slate-400'}">${out ? 'หมดแล้ว' : `เหลือ ${p.stock}`}</span>
             </div>
           </div>
-          ${out || !state.settings.isOpen
-            ? `<button disabled class="w-full py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-medium">${out ? 'สินค้าหมด' : 'ปิดรับชั่วคราว'}</button>`
+          ${out || !avail.canOrder
+            ? `<button disabled class="w-full py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-medium">${out ? 'สินค้าหมด' : avail.badgeText}</button>`
             : inCart === 0
               ? `<button onclick="app.changeCart('${p.id}', 1)" class="w-full py-2 rounded-xl bg-orange-50 hover:bg-orange-500 hover:text-white text-orange-600 text-xs font-semibold transition">+ ใส่ตะกร้า</button>`
               : `<div class="flex items-center justify-between bg-orange-500 text-white rounded-xl p-1">
@@ -494,6 +679,57 @@ window.app = {
     else alert(`สินค้าเหลือแค่ ${p.stock} ชิ้นครับ`);
     this.renderProducts();
     updateCartBar();
+  },
+
+  // ---------- สั่งซ้ำบิลเดิม (Reorder) ----------
+  reorder(orderId) {
+    const avail = getShopAvailability();
+    if (!avail.canOrder) {
+      return alert(`ไม่สามารถสั่งซ้ำได้ตอนนี้ (${avail.badgeText})`);
+    }
+    const order = state.myOrders.find(x => x.id === orderId);
+    if (!order || !Array.isArray(order.items) || !order.items.length) return;
+
+    let addedItems = 0;
+    const unavailable = [];
+    const adjusted = [];
+
+    for (const it of order.items) {
+      const p = state.products.find(x => x.id === it.productId) || state.products.find(x => x.name === it.name);
+      if (!p || p.stock <= 0) {
+        unavailable.push(it.name);
+        continue;
+      }
+      const currentInCart = state.cart[p.id] || 0;
+      const desired = currentInCart + Number(it.qty || 1);
+      if (desired > p.stock) {
+        state.cart[p.id] = p.stock;
+        adjusted.push(`${p.name} (ใส่ได้สูงสุด ${p.stock} ชิ้น)`);
+      } else {
+        state.cart[p.id] = desired;
+      }
+      addedItems++;
+    }
+
+    this.renderProducts();
+    updateCartBar();
+
+    if (addedItems === 0) {
+      return alert('ขออภัยครับ สินค้าในบิลนี้หมดสต็อกหรือเลิกขายทั้งหมดแล้ว');
+    }
+
+    this.closeMyOrders();
+    this.showStorefront();
+
+    const notes = [];
+    if (adjusted.length) notes.push('• ปรับจำนวนตามสต็อกจริง: ' + adjusted.join(', '));
+    if (unavailable.length) notes.push('• สินค้าหมดแล้ว (ไม่ได้เพิ่ม): ' + unavailable.join(', '));
+
+    if (notes.length) {
+      alert(`เพิ่มสินค้าจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ\n\n${notes.join('\n')}`);
+    } else {
+      alert(`เพิ่มสินค้าครบทุกรายการจากบิล ${order.orderCode || ''} ลงตะกร้าแล้วครับ กดแถบตะกร้าด้านล่างเพื่อชำระเงินได้เลย!`);
+    }
   },
 
   // ---------- ระบบสมาชิก (ล็อกอิน / สมัคร / โปรไฟล์ / รูปโปรไฟล์) ----------
@@ -591,7 +827,6 @@ window.app = {
     document.getElementById('profile-cancel-edit-btn').classList.toggle('hidden', !p);
     document.getElementById('profile-logout-edit-btn').classList.toggle('hidden', !!p);
 
-    // ตั้งค่ารูปโปรไฟล์ในโหมดแก้ไข
     const currentPhoto = p?.photoData || '';
     document.getElementById('prof-edit-avatar').innerHTML = renderAvatarContent(currentPhoto, '👤');
     document.getElementById('prof-remove-avatar-btn').classList.toggle('hidden', !currentPhoto);
@@ -670,9 +905,7 @@ window.app = {
       email: state.user.email || '',
       updatedAt: serverTimestamp()
     };
-    if (state.avatarDraft !== undefined) {
-      data.photoData = state.avatarDraft;
-    }
+    if (state.avatarDraft !== undefined) data.photoData = state.avatarDraft;
     if (wasNew) data.createdAt = serverTimestamp();
 
     try {
@@ -681,7 +914,6 @@ window.app = {
       if (wasNew || state.pendingCheckout) {
         document.getElementById('profile-modal').classList.add('hidden');
       } else {
-        // กลับมาแสดงการ์ดข้อมูลที่อัปเดตแล้ว
         state.userProfile = { ...(state.userProfile || {}), ...data };
         this.openProfileModal(false, false);
       }
@@ -700,6 +932,9 @@ window.app = {
 
   // ---------- ชำระเงิน ----------
   openCheckout() {
+    const avail = getShopAvailability();
+    if (!avail.canOrder) return alert(`ไม่สามารถสั่งซื้อได้ตอนนี้ (${avail.badgeText})`);
+
     if (!state.user) {
       state.pendingCheckout = true;
       this.openMemberAuth();
@@ -769,19 +1004,43 @@ window.app = {
 
   async submitOrder(e) {
     e.preventDefault();
+    const avail = getShopAvailability();
+    if (!avail.canOrder) return alert(`ไม่สามารถสั่งซื้อได้ตอนนี้ (${avail.badgeText})`);
     if (!state.user || !state.userProfile) return alert('กรุณาเข้าสู่ระบบสมาชิกก่อนสั่งซื้อครับ');
     if (!state.slipBase64) return alert('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
+
     const btn = document.getElementById('submit-order-btn');
     btn.disabled = true;
-    btn.textContent = 'กำลังตรวจสอบสต็อก & บันทึกออเดอร์...';
+    btn.textContent = 'กำลังตรวจสอบสต็อก & โควตา...';
 
     try {
       const cartEntries = Object.entries(state.cart).filter(([, qty]) => qty > 0);
+      const orderTotalQty = cartEntries.reduce((sum, [, qty]) => sum + Number(qty), 0);
       const orderCode = 'ORD-' + Math.random().toString(36).substring(2, 6).toUpperCase();
-      let finalTotal = 0;
+      const todayKey = getBangkokNow().dateKey;
       const u = state.userProfile;
+      const noteVal = document.getElementById('cust-note').value.trim();
+      const pickupVal = state.settings.pickupLocation || 'ห้อง ม.5/1';
+      let finalTotal = 0;
+      let savedOrderItems = [];
 
       await runTransaction(db, async (tx) => {
+        // 1. อ่านข้อมูลโควตารายวันและสต็อกสินค้าทั้งหมดก่อน (Firestore บังคับให้อ่านก่อนเขียน)
+        const statRef = doc(db, 'dailyStats', todayKey);
+        const statSnap = await tx.get(statRef);
+        const curOrders = statSnap.exists() ? Number(statSnap.data().orderCount || 0) : 0;
+        const curItems = statSnap.exists() ? Number(statSnap.data().itemCount || 0) : 0;
+
+        const orderCap = Number(state.settings.dailyOrderCap || 0);
+        const itemCap = Number(state.settings.dailyItemCap || 0);
+        if (orderCap > 0 && curOrders + 1 > orderCap) {
+          throw new Error(`โควตาออเดอร์วันนี้เต็มครบ ${orderCap} บิลแล้วครับ`);
+        }
+        if (itemCap > 0 && curItems + orderTotalQty > itemCap) {
+          const left = Math.max(0, itemCap - curItems);
+          throw new Error(`โควตาจำนวนชิ้นวันนี้เหลือแค่ ${left} ชิ้นแล้วครับ (ตะกร้าคุณมี ${orderTotalQty} ชิ้น)`);
+        }
+
         const snaps = [];
         for (const [prodId, qty] of cartEntries) {
           const pRef = doc(db, 'products', prodId);
@@ -792,31 +1051,58 @@ window.app = {
           snaps.push({ ref: pRef, data: pData, qty, id: prodId });
         }
 
+        // 2. เขียนตัดสต็อก อัปเดตโควตารายวัน และสร้างออเดอร์
         const orderItems = [];
         for (const s of snaps) {
           tx.update(s.ref, { stock: s.data.stock - s.qty });
           finalTotal += s.data.price * s.qty;
           orderItems.push({ productId: s.id, name: s.data.name, price: s.data.price, qty: s.qty });
         }
+        savedOrderItems = orderItems;
+
+        if (statSnap.exists()) {
+          tx.update(statRef, { orderCount: curOrders + 1, itemCount: curItems + orderTotalQty });
+        } else {
+          tx.set(statRef, { orderCount: 1, itemCount: orderTotalQty });
+        }
 
         const orderRef = doc(collection(db, 'orders'));
         tx.set(orderRef, {
           orderCode,
+          dateKey: todayKey,
           userId: state.user.uid,
           customerName: u.nickname,
           firstName: u.firstName,
           studentId: u.studentId,
           room: u.classRoom,
           contact: u.contact,
-          pickup: state.settings.pickupLocation || 'ห้อง ม.5/1',
-          note: document.getElementById('cust-note').value.trim(),
+          pickup: pickupVal,
+          note: noteVal,
           items: orderItems,
           total: finalTotal,
           slipData: state.slipBase64,
+          packed: false,
           status: 'pending',
           createdAt: serverTimestamp()
         });
       });
+
+      // ส่งแจ้งเตือนเข้า Discord (ทำงานเบื้องหลัง ไม่กระทบการสั่งซื้อหากลิงก์ผิดหรือไม่ได้ตั้งค่า)
+      if (state.discordWebhookUrl) {
+        sendDiscordNotification(state.discordWebhookUrl, {
+          shopName: state.settings.shopName,
+          orderCode,
+          customerName: u.nickname,
+          firstName: u.firstName,
+          studentId: u.studentId,
+          room: u.classRoom,
+          contact: u.contact,
+          pickup: pickupVal,
+          note: noteVal,
+          items: savedOrderItems,
+          total: finalTotal
+        }).catch(() => {});
+      }
 
       state.cart = {};
       state.slipBase64 = '';
@@ -866,7 +1152,7 @@ window.app = {
         document.getElementById('admin-password').value
       );
       if (cred.user.uid !== ADMIN_UID) {
-        errEl.textContent = 'บัญชีนี้ไม่มีสิทธิ์แอดมิน (หากคุณคือเจ้าของร้าน เช็ก ADMIN_UID ใน config.js ครับ)';
+        errEl.textContent = 'บัญชีนี้ไม่มีสิทธิ์แอดมิน (เช็ก ADMIN_UID ใน config.js ครับ)';
         errEl.classList.remove('hidden');
         return;
       }
@@ -903,14 +1189,105 @@ window.app = {
   },
 
   togglePicked(name) {
-    const key = 'picked_' + new Date().toISOString().slice(0, 10);
+    const key = 'picked_' + state.currentDateKey;
     const map = JSON.parse(localStorage.getItem(key) || '{}');
     map[name] = !map[name];
     localStorage.setItem(key, JSON.stringify(map));
     renderPickingList();
   },
 
-  setOrderFilter(f) { state.orderFilter = f; renderAdminOrders(); },
+  // ---------- แท็บออเดอร์: ค้นหา + โหมดจัดถุง + ส่งมอบ ----------
+  setOrderFilter(f) {
+    state.orderFilter = f;
+    this.renderAdminOrders();
+  },
+
+  renderAdminOrders() {
+    const summaryEl = document.getElementById('admin-orders-summary');
+    const filtersEl = document.getElementById('admin-orders-filters');
+    const listEl = document.getElementById('admin-orders-list');
+    if (!listEl) return;
+
+    const activeOrders = state.orders.filter(o => o.status === 'pending' || o.status === 'confirmed');
+    const packedActive = activeOrders.filter(o => o.packed).length;
+    summaryEl.textContent = `รอส่งมอบ ${activeOrders.length} บิล · จัดใส่ถุงแล้ว ${packedActive}/${activeOrders.length} บิล`;
+
+    const filterBtns = [
+      ['all', 'ทั้งหมด'],
+      ['pending', 'รอตรวจสลิป'],
+      ['unpacked', 'ยังไม่จัดถุง'],
+      ['packed', '🛍️ พร้อมส่งมอบ'],
+      ['delivered', 'รับของแล้ว'],
+      ['cancelled', 'ยกเลิก']
+    ].map(([k, lbl]) => `
+      <button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition ${state.orderFilter === k ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">${lbl}</button>
+    `).join('');
+    filtersEl.innerHTML = filterBtns;
+
+    const kw = (document.getElementById('admin-orders-search')?.value || '').trim().toLowerCase();
+    const filtered = state.orders.filter(o => {
+      const isActive = o.status === 'pending' || o.status === 'confirmed';
+      let matchFilter = true;
+      if (state.orderFilter === 'unpacked') matchFilter = isActive && !o.packed;
+      else if (state.orderFilter === 'packed') matchFilter = isActive && !!o.packed;
+      else if (state.orderFilter !== 'all') matchFilter = o.status === state.orderFilter;
+
+      const matchKw = !kw ||
+        (o.orderCode || '').toLowerCase().includes(kw) ||
+        (o.customerName || '').toLowerCase().includes(kw) ||
+        (o.firstName || '').toLowerCase().includes(kw) ||
+        (o.room || '').toLowerCase().includes(kw) ||
+        (o.studentId || '').toLowerCase().includes(kw);
+
+      return matchFilter && matchKw;
+    });
+
+    if (!filtered.length) {
+      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ไม่พบออเดอร์ที่ตรงกับเงื่อนไข</div>';
+      return;
+    }
+
+    listEl.innerHTML = filtered.map(o => {
+      const st = statusMap[o.status] || statusMap.pending;
+      const isActive = o.status === 'pending' || o.status === 'confirmed';
+      const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
+      return `
+        <div class="bg-white rounded-2xl border ${isActive && o.packed ? 'border-violet-300 ring-1 ring-violet-100' : 'border-slate-200'} p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+                ${isActive && o.packed ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดใส่ถุงแล้ว</span>` : ''}
+              </div>
+              <p class="font-semibold text-sm mt-1">
+                ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}
+                ${o.studentId ? `<span class="text-xs font-normal text-slate-400">· รหัส ${escapeHtml(o.studentId)}</span>` : ''}
+              </p>
+              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact)} · 🕒 ${timeStr}</p>
+              ${o.note ? `<p class="text-xs text-amber-700 mt-0.5">📝 ${escapeHtml(o.note)}</p>` : ''}
+            </div>
+            <span class="font-bold text-lg text-slate-900">฿${Number(o.total || 0).toLocaleString()}</span>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 text-xs space-y-1">
+            ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
+          </div>
+          <div class="flex flex-wrap items-center gap-2 pt-1">
+            ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
+            ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white">✅ ยืนยันยอด</button>` : ''}
+            ${isActive ? `<button onclick="app.toggleOrderPacked('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl font-medium ${o.packed ? 'bg-violet-100 text-violet-800 border border-violet-300' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${o.packed ? '↩️ ยกเลิกติ๊กถุง' : '🛍️ จัดใส่ถุงแล้ว'}</button>` : ''}
+            ${isActive ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
+            ${o.status !== 'cancelled' ? `<button onclick="app.cancelOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200">ยกเลิก & คืนสต็อก</button>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  },
+
+  async toggleOrderPacked(orderId) {
+    const o = state.orders.find(x => x.id === orderId);
+    if (!o) return;
+    await updateDoc(doc(db, 'orders', orderId), { packed: !o.packed });
+  },
 
   viewSlip(orderId) {
     const o = state.orders.find(x => x.id === orderId);
@@ -926,14 +1303,31 @@ window.app = {
   async cancelOrder(orderId) {
     const o = state.orders.find(x => x.id === orderId);
     if (!o || o.status === 'cancelled') return;
-    if (!confirm(`ยืนยันยกเลิกออเดอร์ ${o.orderCode} และคืนสต็อกทั้งหมด?`)) return;
+    if (!confirm(`ยืนยันยกเลิกออเดอร์ ${o.orderCode} และคืนสต็อก + โควตารายวันทั้งหมด?`)) return;
+
     await updateDoc(doc(db, 'orders', orderId), { status: 'cancelled' });
     for (const it of (o.items || [])) {
       try { await updateDoc(doc(db, 'products', it.productId), { stock: increment(it.qty) }); } catch {}
     }
+
+    // คืนโควตารายวันให้วันที่สั่ง
+    if (o.dateKey) {
+      const totalQty = (o.items || []).reduce((sum, it) => sum + Number(it.qty || 0), 0);
+      const statRef = doc(db, 'dailyStats', o.dateKey);
+      try {
+        await runTransaction(db, async (tx) => {
+          const snap = await tx.get(statRef);
+          if (!snap.exists()) return;
+          tx.update(statRef, {
+            orderCount: Math.max(0, Number(snap.data().orderCount || 0) - 1),
+            itemCount: Math.max(0, Number(snap.data().itemCount || 0) - totalQty)
+          });
+        });
+      } catch {}
+    }
   },
 
-  // ---------- จัดการสมาชิกในหลังบ้าน (พร้อมโชว์รูปโปรไฟล์) ----------
+  // ---------- จัดการสมาชิกในหลังบ้าน ----------
   renderAdminMembers() {
     const countEl = document.getElementById('admin-members-count');
     const listEl = document.getElementById('admin-members-list');
@@ -1039,16 +1433,40 @@ window.app = {
   },
 
   // ---------- จัดการสินค้า ----------
+  async handleProductImageSelect(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const compressed = await compressProductImage(file);
+      state.productImageDraft = compressed;
+      document.getElementById('prod-img-preview').innerHTML = `<img src="${compressed}" class="w-full h-full object-cover" alt="">`;
+      document.getElementById('prod-remove-img-btn').classList.remove('hidden');
+    } catch {
+      alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
+    }
+  },
+
+  removeProductImage() {
+    state.productImageDraft = '';
+    document.getElementById('prod-img-input').value = '';
+    document.getElementById('prod-img-preview').innerHTML = '📷';
+    document.getElementById('prod-remove-img-btn').classList.add('hidden');
+  },
+
   async saveProduct(e) {
     e.preventDefault();
     const id = document.getElementById('prod-id').value;
     const data = {
       name: document.getElementById('prod-name').value.trim(),
       category: document.getElementById('prod-category').value,
+      badge: document.getElementById('prod-badge').value,
       price: Number(document.getElementById('prod-price').value),
       stock: Number(document.getElementById('prod-stock').value),
       icon: document.getElementById('prod-icon').value.trim() || '📦'
     };
+    if (state.productImageDraft !== undefined) data.photoData = state.productImageDraft;
+    else if (!id) data.photoData = '';
+
     try {
       if (id) await updateDoc(doc(db, 'products', id), data);
       else await addDoc(collection(db, 'products'), data);
@@ -1061,8 +1479,11 @@ window.app = {
   editProduct(id) {
     const p = state.products.find(x => x.id === id);
     if (!p) return;
+    state.productImageDraft = undefined;
+    document.getElementById('prod-img-input').value = '';
     document.getElementById('prod-id').value = p.id;
     document.getElementById('prod-name').value = p.name;
+
     const catSelect = document.getElementById('prod-category');
     if (![...catSelect.options].some(o => o.value === p.category)) {
       const opt = document.createElement('option');
@@ -1070,9 +1491,21 @@ window.app = {
       catSelect.appendChild(opt);
     }
     catSelect.value = p.category;
+    document.getElementById('prod-badge').value = p.badge || '';
     document.getElementById('prod-price').value = p.price;
     document.getElementById('prod-stock').value = p.stock;
     document.getElementById('prod-icon').value = p.icon || '';
+
+    const previewEl = document.getElementById('prod-img-preview');
+    const removeBtn = document.getElementById('prod-remove-img-btn');
+    if (p.photoData && p.photoData.startsWith('data:image/')) {
+      previewEl.innerHTML = `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
+      removeBtn.classList.remove('hidden');
+    } else {
+      previewEl.innerHTML = '📷';
+      removeBtn.classList.add('hidden');
+    }
+
     document.getElementById('product-form-title').textContent = '✏️ แก้ไขสินค้า';
     window.scrollTo({ top: 0, behavior: 'smooth' });
   },
@@ -1080,6 +1513,10 @@ window.app = {
   resetProductForm() {
     document.getElementById('product-form').reset();
     document.getElementById('prod-id').value = '';
+    state.productImageDraft = undefined;
+    document.getElementById('prod-img-input').value = '';
+    document.getElementById('prod-img-preview').innerHTML = '📷';
+    document.getElementById('prod-remove-img-btn').classList.add('hidden');
     document.getElementById('product-form-title').textContent = '➕ เพิ่มสินค้าใหม่';
   },
 
@@ -1097,18 +1534,42 @@ window.app = {
   async seedSampleProducts() {
     if (!confirm('เพิ่มสินค้าตัวอย่าง 6 รายการลงฐานข้อมูล?')) return;
     const samples = [
-      { name: 'มาม่าหมูสับ (ซอง)', category: 'มาม่าดิบ', price: 8, stock: 20, icon: '🍜' },
-      { name: 'ไวไวรสปรุงสำเร็จ', category: 'มาม่าดิบ', price: 8, stock: 15, icon: '🥢' },
-      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', category: 'ขนมขบเคี้ยว', price: 12, stock: 12, icon: '🥔' },
-      { name: 'ปาร์ตี้รสคาราเมล', category: 'ขนมขบเคี้ยว', price: 10, stock: 10, icon: '🍿' },
-      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', category: 'เครื่องเขียน', price: 10, stock: 15, icon: '🖊️' },
-      { name: 'ลิควิดเทปลบคำผิด', category: 'เครื่องเขียน', price: 25, stock: 8, icon: '📎' }
+      { name: 'มาม่าหมูสับ (ซอง)', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, stock: 20, icon: '🍜', photoData: '' },
+      { name: 'ไวไวรสปรุงสำเร็จ', category: 'มาม่าดิบ', badge: '', price: 8, stock: 15, icon: '🥢', photoData: '' },
+      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, stock: 12, icon: '🥔', photoData: '' },
+      { name: 'ปาร์ตี้รสคาราเมล', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 10, stock: 10, icon: '🍿', photoData: '' },
+      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', category: 'เครื่องเขียน', badge: '', price: 10, stock: 15, icon: '🖊️', photoData: '' },
+      { name: 'ลิควิดเทปลบคำผิด', category: 'เครื่องเขียน', badge: '', price: 25, stock: 8, icon: '📎', photoData: '' }
     ];
     try {
       for (const item of samples) await addDoc(collection(db, 'products'), item);
       alert('ลงสินค้าตัวอย่างเรียบร้อยครับ!');
     } catch (err) {
       alert('เพิ่มไม่ได้: ' + err.message);
+    }
+  },
+
+  // ---------- ตั้งค่าร้าน & ทดสอบ Discord ----------
+  async testDiscordWebhook() {
+    const url = document.getElementById('set-discord-webhook').value.trim();
+    if (!url) return alert('กรุณาวางลิงก์ Discord Webhook URL ก่อนกดทดสอบครับ');
+    try {
+      const ok = await sendDiscordNotification(url, {
+        shopName: state.settings.shopName,
+        orderCode: 'TEST-001',
+        customerName: 'ทดสอบระบบ',
+        firstName: 'แอดมิน',
+        studentId: '00000',
+        room: 'ม.5/1',
+        contact: 'ทดสอบแจ้งเตือน',
+        pickup: state.settings.pickupLocation || 'ห้อง ม.5/1',
+        note: 'หากเห็นข้อความนี้แสดงว่าเชื่อมต่อ Discord สำเร็จ 100%!',
+        items: [{ name: 'มาม่าหมูสับ (ทดสอบ)', price: 8, qty: 2 }],
+        total: 16
+      });
+      alert(ok ? 'ส่งข้อความทดสอบเข้า Discord สำเร็จ! เช็กในห้องแชทได้เลยครับ' : 'ส่งไม่สำเร็จ กรุณาเช็กลิงก์ Webhook อีกครั้งครับ');
+    } catch {
+      alert('เชื่อมต่อ Discord ไม่ได้ กรุณาตรวจสอบลิงก์ Webhook ครับ');
     }
   },
 
@@ -1122,9 +1583,19 @@ window.app = {
         promptpayId: document.getElementById('set-promptpay-id').value.trim(),
         promptpayName: document.getElementById('set-promptpay-name').value.trim(),
         cutoffNote: document.getElementById('set-cutoff-note').value.trim(),
-        isOpen: document.getElementById('set-is-open').checked
+        isOpen: document.getElementById('set-is-open').checked,
+        autoCutoffEnabled: document.getElementById('set-auto-cutoff').checked,
+        openTime: document.getElementById('set-open-time').value || '06:00',
+        cutoffTime: document.getElementById('set-cutoff-time').value || '21:00',
+        dailyOrderCap: Math.max(0, Number(document.getElementById('set-daily-order-cap').value || 0)),
+        dailyItemCap: Math.max(0, Number(document.getElementById('set-daily-item-cap').value || 0))
       }, { merge: true });
-      alert('บันทึกการตั้งค่าร้านเรียบร้อยครับ!');
+
+      await setDoc(doc(db, 'settings', 'integrations'), {
+        discordWebhookUrl: document.getElementById('set-discord-webhook').value.trim()
+      }, { merge: true });
+
+      alert('บันทึกการตั้งค่าทั้งหมดเรียบร้อยครับ!');
     } catch (err) {
       alert('บันทึกไม่ได้: ' + err.message);
     }
