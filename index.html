@@ -21,19 +21,42 @@
       <div class="min-w-0">
         <div class="flex items-center gap-2">
           <span class="text-xl">🏪</span>
-          <h1 id="header-shop-name" class="font-bold text-lg text-slate-900 truncate">ร้านชำส่งถึงห้อง</h1>
+          <h1 id="header-shop-name" class="font-bold text-base sm:text-lg text-slate-900 truncate">ร้านชำห้อง 5/1</h1>
           <span id="header-status-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">เปิดรับออเดอร์</span>
         </div>
-        <p id="header-cutoff-note" class="text-xs text-slate-500 truncate mt-0.5">สั่งวันนี้ รับของพรุ่งนี้ที่โรงเรียน</p>
+        <p id="header-cutoff-note" class="text-xs text-slate-500 truncate mt-0.5">สั่งวันนี้ มารับของพรุ่งนี้ที่ห้อง ม.5/1</p>
       </div>
-      <button onclick="app.openAdmin()" class="shrink-0 text-xs font-medium px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
-        ⚙️ หลังบ้าน
-      </button>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <!-- ปุ่มสำหรับลูกค้าที่ยังไม่ล็อกอิน -->
+        <button id="member-login-btn" onclick="app.openMemberAuth()" class="text-xs font-semibold px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
+          👤 เข้าสู่ระบบ
+        </button>
+        <!-- ปุ่มสำหรับสมาชิกที่ล็อกอินแล้ว -->
+        <button id="my-orders-btn" onclick="app.openMyOrders()" class="hidden text-xs font-medium px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition">
+          🧾 ออเดอร์
+        </button>
+        <button id="member-profile-btn" onclick="app.openProfileModal(false)" class="hidden flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 max-w-[155px] transition">
+          <span id="header-avatar-wrap" class="w-7 h-7 rounded-full bg-orange-200 text-orange-700 flex items-center justify-center overflow-hidden shrink-0 text-sm font-bold border border-white shadow-sm">
+            👤
+          </span>
+          <span id="header-nickname" class="text-xs font-semibold truncate">โปรไฟล์</span>
+        </button>
+        <!-- ปุ่มหลังบ้าน -->
+        <button onclick="app.openAdmin()" title="หลังบ้านเจ้าของร้าน" class="text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
+          ⚙️
+        </button>
+      </div>
     </div>
   </header>
 
   <!-- หน้าร้าน (Storefront) -->
   <main id="storefront-view" class="max-w-4xl mx-auto px-4 pt-4">
+    <!-- แถบแจ้งจุดรับของ -->
+    <div class="mb-4 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
+      <span>📍</span>
+      <span><strong>จุดรับของวันถัดไป:</strong> <span id="storefront-pickup-text">ห้อง ม.5/1 (มารับเองที่ห้อง)</span></span>
+    </div>
+
     <div id="closed-banner" class="hidden mb-4 p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
       <strong>⏸️ ปิดรับออเดอร์ชั่วคราว:</strong> ตอนนี้ร้านปิดรอบรับออเดอร์แล้ว สามารถดูรายการสินค้าไว้ก่อนและกลับมาสั่งรอบถัดไปได้เลยครับ
     </div>
@@ -65,12 +88,193 @@
     </div>
   </div>
 
+  <!-- หน้าต่างเข้าสู่ระบบ / สมัครสมาชิก (สำหรับนักเรียน) -->
+  <div id="member-auth-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-lg text-slate-900">🎓 สมาชิกพิริยาลัยฯ</h3>
+          <p class="text-xs text-slate-500">ล็อกอินครั้งเดียว ไม่ต้องพิมพ์ข้อมูลซ้ำตอนสั่ง</p>
+        </div>
+        <button onclick="app.closeMemberAuth()" class="text-slate-400 hover:text-slate-700 text-xl">✕</button>
+      </div>
+
+      <!-- ปุ่ม Google 1-Tap -->
+      <button onclick="app.loginWithGoogle()" class="w-full py-2.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 font-medium text-sm flex items-center justify-center gap-2 transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.92 3.72-8.69z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.7-2.87c-.98.66-2.23 1.06-3.58 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/></svg>
+        เข้าสู่ระบบด้วย Google
+      </button>
+
+      <div class="relative text-center">
+        <div class="absolute inset-0 flex items-center"><div class="w-full border-t border-slate-200"></div></div>
+        <span class="relative bg-white px-2 text-xs text-slate-400">หรือใช้อีเมลส่วนตัว</span>
+      </div>
+
+      <!-- สลับแท็บ ล็อกอิน / สมัครใหม่ -->
+      <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl text-xs font-medium">
+        <button id="auth-tab-login" type="button" onclick="app.switchAuthMode('login')" class="py-1.5 rounded-lg bg-white text-slate-900 shadow-sm">เข้าสู่ระบบ</button>
+        <button id="auth-tab-register" type="button" onclick="app.switchAuthMode('register')" class="py-1.5 rounded-lg text-slate-500">สมัครสมาชิกใหม่</button>
+      </div>
+
+      <form onsubmit="app.submitMemberAuth(event)" class="space-y-3">
+        <input id="member-email" type="email" required placeholder="อีเมลส่วนตัว (เช่น yourname@gmail.com)" class="w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+        <input id="member-password" type="password" minlength="6" required placeholder="รหัสผ่าน (อย่างน้อย 6 ตัวอักษร)" class="w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+        <p id="member-auth-error" class="hidden text-xs text-rose-600"></p>
+        <button id="member-auth-submit" type="submit" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition">เข้าสู่ระบบ</button>
+      </form>
+    </div>
+  </div>
+
+ <!-- หน้าต่างโปรไฟล์สมาชิก (ดูข้อมูลส่วนตัว / แก้ไขข้อมูล / เปลี่ยนรูปโปรไฟล์) -->
+  <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 id="profile-modal-title" class="font-bold text-lg text-slate-900">👤 โปรไฟล์ของฉัน</h3>
+          <p id="profile-modal-subtitle" class="text-xs text-slate-500">ข้อมูลส่วนตัวสำหรับสั่งซื้อสินค้า</p>
+        </div>
+        <button id="profile-close-btn" onclick="app.closeProfileModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+
+      <!-- โหมดที่ 1: แสดงข้อมูลส่วนตัวทั้งหมด -->
+      <div id="profile-view-section" class="hidden space-y-4">
+        <div class="flex flex-col items-center text-center pt-1">
+          <div id="prof-view-avatar" class="w-24 h-24 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden text-4xl border-4 border-orange-50 shadow-sm">
+            👤
+          </div>
+          <h4 id="prof-view-nickname" class="font-bold text-xl text-slate-900 mt-3">-</h4>
+          <span id="prof-view-classroom" class="text-xs font-semibold px-3 py-0.5 rounded-full bg-orange-100 text-orange-700 mt-1">-</span>
+        </div>
+
+        <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2.5 text-sm">
+          <div class="flex justify-between gap-2 border-b border-slate-200/70 pb-2">
+            <span class="text-slate-500">ชื่อจริง</span>
+            <span id="prof-view-firstname" class="font-medium text-slate-900 text-right">-</span>
+          </div>
+          <div class="flex justify-between gap-2 border-b border-slate-200/70 pb-2">
+            <span class="text-slate-500">เลขประจำตัวนักเรียน</span>
+            <span id="prof-view-student-id" class="font-medium text-slate-900 text-right">-</span>
+          </div>
+          <div class="flex justify-between gap-2 border-b border-slate-200/70 pb-2">
+            <span class="text-slate-500">ช่องทางติดต่อ</span>
+            <span id="prof-view-contact" class="font-medium text-slate-900 text-right">-</span>
+          </div>
+          <div class="flex justify-between gap-2">
+            <span class="text-slate-500">อีเมลบัญชี</span>
+            <span id="prof-view-email" class="font-medium text-slate-700 text-xs text-right truncate">-</span>
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <button type="button" onclick="app.enterProfileEditMode()" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition">
+            ✏️ แก้ไขข้อมูล / เปลี่ยนรูปโปรไฟล์
+          </button>
+          <button type="button" onclick="app.logoutMember()" class="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium transition">
+            ออกจากระบบ
+          </button>
+        </div>
+      </div>
+
+      <!-- โหมดที่ 2: ฟอร์มแก้ไขข้อมูล / ลงทะเบียนครั้งแรก -->
+      <form id="profile-edit-section" onsubmit="app.saveProfile(event)" class="hidden space-y-3 text-sm">
+        <!-- ส่วนอัปโหลดรูปโปรไฟล์ -->
+        <div class="flex flex-col items-center gap-2 pb-1">
+          <div class="relative">
+            <div id="prof-edit-avatar" class="w-24 h-24 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden text-4xl border-4 border-orange-50 shadow-sm">
+              👤
+            </div>
+            <label for="prof-avatar-input" title="เปลี่ยนรูปโปรไฟล์" class="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-slate-900 hover:bg-slate-700 text-white flex items-center justify-center text-sm cursor-pointer shadow border-2 border-white">
+              📷
+            </label>
+          </div>
+          <input id="prof-avatar-input" type="file" accept="image/*" class="hidden" onchange="app.handleAvatarSelect(event)">
+          <div class="flex items-center gap-3 text-xs">
+            <label for="prof-avatar-input" class="text-orange-600 hover:underline font-medium cursor-pointer">เลือกรูปโปรไฟล์</label>
+            <button id="prof-remove-avatar-btn" type="button" onclick="app.removeAvatar()" class="hidden text-rose-500 hover:underline">ลบรูป</button>
+          </div>
+        </div>
+
+        <!-- ช่องรหัสลับโรงเรียน (ขึ้นเฉพาะตอนสมัครครั้งแรกเมื่อแอดมินตั้งรหัสไว้) -->
+        <div id="profile-invite-wrap" class="bg-amber-50 border border-amber-200 p-3 rounded-2xl">
+          <label class="block text-xs font-semibold text-amber-800 mb-1">🔑 รหัสลับนักเรียนพิริยาลัยฯ *</label>
+          <input id="prof-invite" type="text" placeholder="กรอกรหัสลับที่ได้รับจากร้าน" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm uppercase outline-none focus:ring-2 focus:ring-amber-400">
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อเล่น *</label>
+            <input id="prof-nickname" required type="text" placeholder="เช่น บีม" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อจริง *</label>
+            <input id="prof-firstname" required type="text" placeholder="เช่น ธนกฤต" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ระดับชั้น *</label>
+            <select id="prof-grade" required class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+              <option value="ม.1">ม.1</option>
+              <option value="ม.2">ม.2</option>
+              <option value="ม.3">ม.3</option>
+              <option value="ม.4">ม.4</option>
+              <option value="ม.5" selected>ม.5</option>
+              <option value="ม.6">ม.6</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ห้อง (ใส่เฉพาะเลข) *</label>
+            <input id="prof-room" required type="number" min="1" max="20" placeholder="เช่น 1" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">เลขประจำตัวนักเรียน *</label>
+            <input id="prof-student-id" required type="text" inputmode="numeric" pattern="[0-9]{4,6}" placeholder="เช่น 45123" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">IG หรือ LINE *</label>
+            <input id="prof-contact" required type="text" placeholder="เช่น IG: @beam" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+        </div>
+
+        <div class="flex gap-2 pt-1">
+          <button id="profile-cancel-edit-btn" type="button" onclick="app.cancelProfileEdit()" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">ยกเลิก</button>
+          <button type="submit" class="flex-1 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold transition">บันทึกข้อมูล</button>
+        </div>
+        <button id="profile-logout-edit-btn" type="button" onclick="app.logoutMember()" class="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium transition">ออกจากระบบ</button>
+      </form>
+    </div>
+  </div>
+  <!-- หน้าต่างออเดอร์ของฉัน (สำหรับสมาชิกเช็กสถานะ) -->
+  <div id="my-orders-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h2 class="font-bold text-lg">🧾 ประวัติออเดอร์ของฉัน</h2>
+        <button onclick="app.closeMyOrders()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="my-orders-list" class="space-y-3"></div>
+    </div>
+  </div>
+
   <!-- หน้าต่างชำระเงิน (Checkout Modal) -->
   <div id="checkout-modal" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-5">
+    <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b pb-3">
         <h2 class="font-bold text-lg">🛒 สรุปรายการ & ชำระเงิน</h2>
         <button onclick="app.closeCheckout()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+
+      <!-- การ์ดข้อมูลผู้สั่งอัตโนมัติจากโปรไฟล์ -->
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs space-y-1.5">
+        <div class="flex items-center justify-between">
+          <span class="font-semibold text-slate-700">👤 ข้อมูลผู้สั่ง (ดึงจากสมาชิก)</span>
+          <button type="button" onclick="app.editProfileFromCheckout()" class="text-orange-600 hover:underline font-medium">แก้ไขข้อมูล</button>
+        </div>
+        <p id="checkout-member-info" class="text-slate-600"></p>
+        <p class="text-amber-700 font-medium pt-1 border-t border-slate-200">📍 มารับของวันถัดไปที่: <span id="checkout-pickup-text">ห้อง ม.5/1</span></p>
       </div>
 
       <div id="checkout-items" class="space-y-2 text-sm"></div>
@@ -80,34 +284,9 @@
       </div>
 
       <form id="checkout-form" onsubmit="app.submitOrder(event)" class="space-y-3">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อเล่น *</label>
-            <input id="cust-name" required type="text" placeholder="เช่น บีม" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">ห้องเรียน *</label>
-            <input id="cust-room" required type="text" placeholder="เช่น ม.5/1" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">IG หรือ LINE *</label>
-            <input id="cust-contact" required type="text" placeholder="เช่น @beam.ig" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
-          </div>
-          <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">จุดนัดรับพรุ่งนี้ *</label>
-            <select id="cust-pickup" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:ring-2 focus:ring-orange-400 outline-none">
-              <option value="หน้าห้องเรียน">หน้าห้องเรียน</option>
-              <option value="โรงอาหาร (พักกลางวัน)">โรงอาหาร (พักกลางวัน)</option>
-              <option value="ใต้ตึกเรียน (ตอนเช้า)">ใต้ตึกเรียน (ตอนเช้า)</option>
-              <option value="ทักนัดรับอีกที">ทักนัดรับอีกที</option>
-            </select>
-          </div>
-        </div>
         <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">หมายเหตุ (ถ้ามี)</label>
-          <input id="cust-note" type="text" placeholder="เช่น แยกถุงให้หน่อย / ฝากเพื่อนรับ" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
+          <label class="block text-xs font-medium text-slate-600 mb-1">หมายเหตุเพิ่มเติม (ถ้ามี)</label>
+          <input id="cust-note" type="text" placeholder="เช่น แยกถุงให้หน่อย / ฝากเพื่อนมารับแทน" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
         </div>
 
         <div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-center space-y-2">
@@ -135,7 +314,7 @@
     <div class="bg-white w-full max-w-sm rounded-3xl p-6 text-center space-y-4">
       <div class="text-5xl">🎉</div>
       <h3 class="font-bold text-xl text-slate-900">สั่งซื้อเรียบร้อย!</h3>
-      <p class="text-sm text-slate-600">แคปหน้าจอนี้เก็บไว้เป็นหลักฐานได้เลยครับ พรุ่งนี้เจอกันตามจุดนัดรับ</p>
+      <p id="success-pickup-note" class="text-sm text-slate-600">พรุ่งนี้มารับของที่ห้อง ม.5/1 ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"</p>
       <div class="bg-slate-50 border rounded-2xl p-3 text-sm space-y-1">
         <p class="text-xs text-slate-500">รหัสออเดอร์</p>
         <p id="success-order-code" class="font-bold text-lg text-orange-600"></p>
@@ -145,14 +324,14 @@
     </div>
   </div>
 
-  <!-- หน้าต่างล็อกอินหลังบ้าน -->
+  <!-- หน้าต่างล็อกอินหลังบ้าน (เฉพาะแอดมิน) -->
   <div id="login-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-3xl p-6 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="font-bold text-lg">🔐 เข้าสู่ระบบหลังบ้าน</h3>
         <button onclick="app.closeLogin()" class="text-slate-400 hover:text-slate-700 text-xl">✕</button>
       </div>
-      <p class="text-xs text-slate-500">ใช้อีเมลและรหัสผ่านแอดมินที่คุณสร้างไว้ใน Firebase</p>
+      <p class="text-xs text-slate-500">สำหรับเจ้าของร้านเท่านั้น</p>
       <form onsubmit="app.handleAdminLogin(event)" class="space-y-3">
         <input id="admin-email" type="email" required placeholder="อีเมลแอดมิน" class="w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-slate-400">
         <input id="admin-password" type="password" required placeholder="รหัสผ่าน" class="w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-slate-400">
@@ -175,22 +354,25 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-4 gap-2 text-xs sm:text-sm font-medium">
-      <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 rounded-xl bg-orange-500 text-white">📋 ใบจัดของ</button>
+    <!-- แท็บ 5 เมนู -->
+    <div class="grid grid-cols-5 gap-1.5 text-[11px] sm:text-sm font-medium">
+      <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 rounded-xl bg-orange-500 text-white">📋 จัดของ</button>
       <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 rounded-xl bg-white border text-slate-600">📦 ออเดอร์</button>
       <button onclick="app.switchAdminTab('stock')" id="tab-btn-stock" class="py-2.5 rounded-xl bg-white border text-slate-600">🏷️ สต็อก</button>
+      <button onclick="app.switchAdminTab('members')" id="tab-btn-members" class="py-2.5 rounded-xl bg-white border text-slate-600">👥 สมาชิก</button>
       <button onclick="app.switchAdminTab('settings')" id="tab-btn-settings" class="py-2.5 rounded-xl bg-white border text-slate-600">⚙️ ตั้งค่า</button>
     </div>
 
     <div id="admin-tab-picking" class="space-y-3"></div>
     <div id="admin-tab-orders" class="hidden space-y-3"></div>
 
+    <!-- Tab สต็อก & หมวดหมู่ -->
     <div id="admin-tab-stock" class="hidden space-y-4">
       <div class="bg-white p-4 rounded-2xl border space-y-3">
         <h3 class="font-bold text-sm">📂 จัดการประเภทสินค้า (หมวดหมู่)</h3>
         <div id="admin-category-list" class="flex flex-wrap gap-2"></div>
         <form onsubmit="app.addCategory(event)" class="flex gap-2">
-          <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, ลูกอม, ของใช้..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+          <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, ลูกอม..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
           <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium shrink-0">+ เพิ่มหมวด</button>
         </form>
       </div>
@@ -219,12 +401,36 @@
       <div id="admin-stock-list" class="space-y-2"></div>
     </div>
 
+    <!-- Tab สมาชิก (ใหม่!) -->
+    <div id="admin-tab-members" class="hidden space-y-3">
+      <div class="bg-white p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-bold text-sm">👥 รายชื่อสมาชิกนักเรียน</h3>
+          <p id="admin-members-count" class="text-xs text-slate-500">ทั้งหมด 0 คน</p>
+        </div>
+        <input id="admin-members-search" type="text" placeholder="🔍 ค้นหาชื่อ / ห้อง / รหัส..." oninput="app.renderAdminMembers()"
+          class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-56 outline-none focus:ring-2 focus:ring-orange-400">
+      </div>
+      <div id="admin-members-list" class="space-y-2"></div>
+    </div>
+
+    <!-- Tab ตั้งค่าร้าน -->
     <div id="admin-tab-settings" class="hidden bg-white p-5 rounded-2xl border space-y-4">
-      <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน & พร้อมเพย์รับเงิน</h3>
+      <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, จุดรับของ & รหัสลับสมาชิก</h3>
       <form onsubmit="app.saveSettings(event)" class="space-y-3 text-sm">
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อร้าน</label>
           <input id="set-shop-name" required class="w-full px-3 py-2 rounded-xl border">
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">สถานที่รับของ (จุดเดียว)</label>
+            <input id="set-pickup-location" required placeholder="เช่น ห้อง ม.5/1 (มารับเองที่ห้อง)" class="w-full px-3 py-2 rounded-xl border">
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">รหัสลับสมัครสมาชิก (เว้นว่างถ้าไม่ใช้)</label>
+            <input id="set-invite-code" placeholder="เช่น PRY501" class="w-full px-3 py-2 rounded-xl border uppercase">
+          </div>
         </div>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -238,7 +444,7 @@
         </div>
         <div>
           <label class="block text-xs font-medium text-slate-600 mb-1">ข้อความแจ้งเวลาตัดรอบ / กติกาหน้าร้าน</label>
-          <input id="set-cutoff-note" placeholder="เช่น ปิดรับ 21.00 น. ส่งของพรุ่งนี้ที่โรงเรียน" class="w-full px-3 py-2 rounded-xl border">
+          <input id="set-cutoff-note" placeholder="เช่น ปิดรับ 21.00 น. มารับพรุ่งนี้ที่ห้อง ม.5/1" class="w-full px-3 py-2 rounded-xl border">
         </div>
         <label class="flex items-center gap-2 pt-1 cursor-pointer">
           <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">

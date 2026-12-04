@@ -11,6 +11,9 @@ const firebaseConfig = {
   appId: "1:298464744164:web:b446baa47237a128cb92f1"
 };
 
+// วาง User UID แอดมินของคุณ (ตัวเดียวกับที่ใส่ใน Firestore Rules)
+export const ADMIN_UID = "JjXGjD1gLndpotVzEp8Alh0kI5v2";
+
 const fbApp = initializeApp(firebaseConfig);
 export const auth = getAuth(fbApp);
 export const db = getFirestore(fbApp);
