@@ -46,7 +46,7 @@
     </div>
   </header>
 
-  <!-- หน้าร้าน (Storefront) + ปฏิทินวันจัดส่งด้านขวา -->
+  <!-- หน้าร้าน (Storefront) + แถบขวา (สะสมแต้ม / บอร์ดนักช้อป / ปฏิทิน) -->
   <main id="storefront-view" class="max-w-6xl mx-auto px-4 pt-4">
     <!-- แถบแจ้งเตือนหากมีออเดอร์ถูกเลื่อนวันส่ง -->
     <div id="reschedule-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
@@ -76,7 +76,7 @@
 
         <div class="space-y-3 mb-5">
           <div class="flex gap-2">
-            <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา..." oninput="app.renderProducts()"
+            <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา เซตคอมโบ..." oninput="app.renderProducts()"
               class="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
             <button onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
               <span>💡</span>
@@ -93,13 +93,31 @@
         </div>
       </div>
 
-      <!-- ฝั่งขวา: ปฏิทินวันจัดส่งสำหรับลูกค้า -->
-      <aside class="bg-white rounded-2xl border border-slate-200 p-4 lg:sticky lg:top-20 space-y-2">
-        <div>
-          <h2 class="font-bold text-sm text-slate-900">📅 ปฏิทินวันจัดส่ง</h2>
-          <p class="text-[11px] text-slate-500">สั่งได้ทุกวัน เลือกรับได้ภายใน 7 วัน (หยุดเสาร์-อาทิตย์)</p>
+      <!-- ฝั่งขวา: บัตรสะสมแต้ม + บอร์ดนักช้อป + ปฏิทินวันจัดส่ง -->
+      <aside class="space-y-4 lg:sticky lg:top-20">
+        <!-- บัตรสะสมแต้ม -->
+        <div id="store-stamp-card" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          <h2 class="font-bold text-sm text-slate-900">🎫 บัตรสะสมแต้ม</h2>
+          <div id="store-stamp-box"></div>
         </div>
-        <div id="store-calendar-box"></div>
+
+        <!-- บอร์ดนักช้อปประจำเดือน -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-bold text-sm text-slate-900">🏆 นักช้อปประจำเดือน</h2>
+            <span id="store-leaderboard-month" class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700"></span>
+          </div>
+          <div id="store-leaderboard-box" class="space-y-1.5"></div>
+        </div>
+
+        <!-- ปฏิทินวันจัดส่ง -->
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          <div>
+            <h2 class="font-bold text-sm text-slate-900">📅 ปฏิทินวันจัดส่ง</h2>
+            <p class="text-[11px] text-slate-500">สั่งได้ทุกวัน เลือกรับได้ภายใน 7 วัน (หยุดเสาร์-อาทิตย์)</p>
+          </div>
+          <div id="store-calendar-box"></div>
+        </div>
       </aside>
     </div>
   </main>
@@ -117,6 +135,17 @@
       <div class="text-right">
         <span id="cart-total-text" class="font-bold text-lg">฿0</span>
       </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างรายละเอียดสินค้า & รีวิว -->
+  <div id="product-detail-modal" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeProductModal()">
+    <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-3">
+      <div class="flex items-center justify-between border-b pb-2.5">
+        <h2 class="font-bold text-base text-slate-900">📦 รายละเอียดสินค้า & รีวิว</h2>
+        <button onclick="app.closeProductModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="product-detail-body"></div>
     </div>
   </div>
 
@@ -195,6 +224,21 @@
             <span id="prof-view-email" class="font-medium text-slate-700 text-xs text-right truncate">-</span>
           </div>
         </div>
+
+        <!-- บัตรสะสมแต้มในหน้าโปรไฟล์ -->
+        <div id="prof-stamp-wrap" class="bg-orange-50/50 border border-orange-200/80 rounded-2xl p-3.5 space-y-2">
+          <p class="text-xs font-bold text-slate-800">🎫 บัตรสะสมแต้มของฉัน</p>
+          <div id="prof-stamp-box"></div>
+        </div>
+
+        <!-- ตั้งค่าความเป็นส่วนตัวบนบอร์ดนักช้อป -->
+        <label class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer text-xs">
+          <div>
+            <p class="font-semibold text-slate-800">🕵️ ซ่อนชื่อฉันบนบอร์ดนักช้อป</p>
+            <p class="text-[11px] text-slate-500">หากติดอันดับ จะแสดงเป็น "นักช้อปปริศนา"</p>
+          </div>
+          <input id="prof-hide-leaderboard" type="checkbox" onchange="app.toggleLeaderboardPrivacy(this.checked)" class="w-4 h-4 accent-orange-500 shrink-0">
+        </label>
 
         <div class="space-y-2 pt-1">
           <button type="button" onclick="app.enterProfileEditMode()" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition">
@@ -388,6 +432,17 @@
         <p id="coupon-status" class="hidden text-xs"></p>
       </div>
 
+      <!-- แลกแต้มสะสมเป็นส่วนลด -->
+      <div id="checkout-stamp-box" class="hidden bg-amber-50/70 border border-amber-200 rounded-2xl p-3">
+        <label class="flex items-center justify-between gap-2 cursor-pointer text-xs">
+          <div>
+            <p id="checkout-stamp-title" class="font-bold text-amber-900">🎫 แลกแต้มสะสมเป็นส่วนลด</p>
+            <p id="checkout-stamp-desc" class="text-[11px] text-amber-800 mt-0.5"></p>
+          </div>
+          <input id="checkout-stamp-checkbox" type="checkbox" onchange="app.toggleStampRedeem(this.checked)" class="w-5 h-5 accent-orange-500 shrink-0">
+        </label>
+      </div>
+
       <!-- สรุปยอดสุทธิ -->
       <div class="bg-orange-50 p-3.5 rounded-2xl border border-orange-100 space-y-1.5">
         <div id="checkout-subtotal-row" class="hidden flex justify-between text-xs text-slate-600">
@@ -395,13 +450,18 @@
           <span id="checkout-subtotal">฿0</span>
         </div>
         <div id="checkout-discount-row" class="hidden flex justify-between text-xs text-emerald-700 font-medium">
-          <span id="checkout-discount-label">ส่วนลด</span>
+          <span id="checkout-discount-label">ส่วนลดโค้ด</span>
           <span id="checkout-discount">-฿0</span>
+        </div>
+        <div id="checkout-stamp-discount-row" class="hidden flex justify-between text-xs text-amber-700 font-medium">
+          <span id="checkout-stamp-discount-label">ส่วนลดแลกแต้มสะสม</span>
+          <span id="checkout-stamp-discount">-฿0</span>
         </div>
         <div class="flex justify-between items-center pt-0.5">
           <span class="font-semibold text-slate-800">ยอดชำระสุทธิ</span>
           <span id="checkout-total" class="font-bold text-xl text-orange-600">฿0</span>
         </div>
+        <p id="checkout-earn-stamps-note" class="hidden text-[11px] text-orange-700 pt-1 border-t border-orange-200/70"></p>
       </div>
 
       <form id="checkout-form" onsubmit="app.submitOrder(event)" class="space-y-3">
@@ -468,7 +528,7 @@
       <div class="flex items-center justify-between">
         <div>
           <h3 class="font-bold text-lg text-slate-900">👤 ข้อมูลส่วนตัวสมาชิก</h3>
-          <p class="text-xs text-slate-500">ตรวจสอบ แก้ไขข้อมูลที่ผิดพลาด หรือส่งลิงก์รีเซ็ตรหัสผ่าน</p>
+          <p class="text-xs text-slate-500">ตรวจสอบ แก้ไขข้อมูล ปรับแต้มสะสม หรือส่งลิงก์รีเซ็ตรหัสผ่าน</p>
         </div>
         <button onclick="app.closeAdminMemberModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
       </div>
@@ -520,6 +580,10 @@
             <label class="block text-xs font-medium text-slate-600 mb-1">IG หรือ LINE *</label>
             <input id="adm-mem-contact" required type="text" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
           </div>
+        </div>
+        <div>
+          <label class="block text-xs font-medium text-amber-800 mb-1">🎫 แต้มสะสม (ดวง)</label>
+          <input id="adm-mem-stamps" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/40 outline-none focus:ring-2 focus:ring-amber-400">
         </div>
         <button type="submit" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold transition">
           💾 บันทึกการแก้ไขข้อมูลสมาชิก
@@ -581,9 +645,7 @@
                 class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-60 outline-none focus:ring-2 focus:ring-orange-400">
             </div>
             <div id="admin-orders-filters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
-            <!-- แถบเลือกวันจัดส่ง (ขึ้นเฉพาะวันที่มีออเดอร์ต้องส่ง) -->
             <div id="admin-orders-dates" class="flex gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100"></div>
-            <!-- ปุ่มยกเลิกส่งของทั้งวัน (กรณีโรงเรียนหยุดกะทันหัน) -->
             <div id="admin-date-cancel-bar" class="hidden flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
               <span id="admin-date-cancel-text" class="text-rose-800 font-medium"></span>
               <button type="button" onclick="app.cancelSelectedDeliveryDate()" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0">
@@ -634,7 +696,7 @@
             <h3 class="font-bold text-sm">📂 จัดการประเภทสินค้า (หมวดหมู่)</h3>
             <div id="admin-category-list" class="flex flex-wrap gap-2"></div>
             <form onsubmit="app.addCategory(event)" class="flex gap-2">
-              <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, ลูกอม..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+              <input id="new-cat-name" required placeholder="เพิ่มประเภทใหม่ เช่น เครื่องดื่ม, เซตคอมโบ..." class="flex-1 px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
               <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs sm:text-sm font-medium shrink-0">+ เพิ่มหมวด</button>
             </form>
           </div>
@@ -648,10 +710,12 @@
             </div>
             <form id="product-form" onsubmit="app.saveProduct(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
               <input id="prod-id" type="hidden">
-              <input id="prod-name" required placeholder="ชื่อสินค้า เช่น มาม่าหมูสับ" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
+              <input id="prod-name" required placeholder="ชื่อสินค้า เช่น เซตแก้ง่วง, ถุงสุ่ม 20฿" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
               <select id="prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
               <select id="prod-badge" class="px-3 py-2 rounded-xl border bg-white">
                 <option value="">ไม่มีป้ายกำกับ</option>
+                <option value="🎁 เซตคอมโบ">🎁 เซตคอมโบ</option>
+                <option value="🎲 ถุงสุ่ม">🎲 ถุงสุ่ม</option>
                 <option value="🔥 ขายดี">🔥 ขายดี</option>
                 <option value="✨ มาใหม่">✨ มาใหม่</option>
                 <option value="⭐ แนะนำ">⭐ แนะนำ</option>
@@ -660,7 +724,8 @@
               <input id="prod-price" type="number" min="1" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
               <input id="prod-cost" type="number" min="0" step="0.25" placeholder="ราคาทุน (เห็นเฉพาะคุณ)" class="px-3 py-2 rounded-xl border bg-emerald-50/40 border-emerald-200">
               <input id="prod-stock" type="number" min="0" required placeholder="จำนวนสต็อก" class="px-3 py-2 rounded-xl border">
-              <input id="prod-icon" placeholder="อีโมจิ (🍜) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
+              <input id="prod-icon" placeholder="อีโมจิ (🍜 หรือ 🎁) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
+              <textarea id="prod-desc" rows="2" placeholder="รายละเอียดสินค้า / รายการของในเซตคอมโบ หรือคำใบ้ถุงสุ่ม (ถ้ามี)" class="col-span-full px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400"></textarea>
 
               <div class="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 flex items-center gap-3">
                 <div id="prod-img-preview" class="w-16 h-16 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
@@ -731,7 +796,7 @@
 
         <!-- Tab 10: ตั้งค่าร้าน -->
         <div id="admin-tab-settings" class="hidden bg-white p-5 rounded-2xl border space-y-4">
-          <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, ตัดรอบอัตโนมัติ, โควตา & แจ้งเตือน</h3>
+          <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, สะสมแต้ม, ตัดรอบ, โควตา & แจ้งเตือน</h3>
           <form onsubmit="app.saveSettings(event)" class="space-y-4 text-sm">
             <div class="space-y-3">
               <div>
@@ -766,6 +831,28 @@
                 <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">
                 <span class="font-medium">สวิตช์หลักเปิดร้าน (เอาติ๊กออกเพื่อปิดร้านทันทีไม่สนเวลา)</span>
               </label>
+            </div>
+
+            <!-- ตั้งค่าบัตรสะสมแต้ม -->
+            <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="set-stamp-enabled" type="checkbox" class="w-4 h-4 accent-orange-500">
+                <span class="font-bold text-amber-900">🎫 เปิดระบบบัตรสะสมแต้ม (Stamp Card)</span>
+              </label>
+              <div class="grid grid-cols-3 gap-2.5">
+                <div>
+                  <label class="block text-[11px] font-medium text-amber-900 mb-1">ซื้อทุก (บาท) = 1 ดวง</label>
+                  <input id="set-stamp-baht" type="number" min="1" value="20" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-medium text-amber-900 mb-1">ครบ (ดวง) แลกได้</label>
+                  <input id="set-stamp-target" type="number" min="1" value="10" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-medium text-amber-900 mb-1">ส่วนลดที่แลก (บาท)</label>
+                  <input id="set-stamp-discount" type="number" min="1" value="15" class="w-full px-3 py-2 rounded-xl border bg-white">
+                </div>
+              </div>
             </div>
 
             <div class="p-4 rounded-2xl bg-blue-50/70 border border-blue-200 space-y-3">
@@ -818,13 +905,23 @@
         </div>
       </div>
 
-      <!-- ปฏิทินด้านขวาของ Admin: กดวันที่เพื่อเปิด/ปิดรับส่ง -->
-      <aside class="bg-white rounded-2xl border border-slate-200 p-4 lg:sticky lg:top-20 space-y-2">
-        <div>
-          <h3 class="font-bold text-sm text-slate-900">📅 กำหนดวันจัดส่ง (Admin)</h3>
-          <p class="text-[11px] text-slate-500">คลิกวันจันทร์–ศุกร์ เพื่อเปิด/งดจัดส่ง (ตัวเลขสีส้ม = จำนวนบิลวันนั้น)</p>
+      <!-- แถบขวาของ Admin: ปฏิทินควบคุมวันจัดส่ง + ปุ่มซิงก์บอร์ดนักช้อป -->
+      <aside class="space-y-4 lg:sticky lg:top-20">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          <div>
+            <h3 class="font-bold text-sm text-slate-900">📅 กำหนดวันจัดส่ง (Admin)</h3>
+            <p class="text-[11px] text-slate-500">คลิกวันจันทร์–ศุกร์ เพื่อเปิด/งดจัดส่ง (ตัวเลขสีส้ม = จำนวนบิลวันนั้น)</p>
+          </div>
+          <div id="admin-calendar-box"></div>
         </div>
-        <div id="admin-calendar-box"></div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
+          <h3 class="font-bold text-sm text-slate-900">🏆 บอร์ดนักช้อปประจำเดือน</h3>
+          <p class="text-[11px] text-slate-500">ระบบอัปเดตบอร์ดอัตโนมัติทุกครั้งที่ยืนยันสลิป หรือกดปุ่มนี้เพื่อคำนวณใหม่ทันที</p>
+          <button type="button" onclick="app.adminSyncLeaderboard()" class="w-full py-2 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 text-xs font-semibold transition">
+            🔄 ซิงก์อันดับประจำเดือนเดี๋ยวนี้
+          </button>
+        </div>
       </aside>
     </div>
   </section>
