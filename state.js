@@ -24,10 +24,12 @@ export const state = {
   user: null,
   userProfile: null,
   isAdmin: false,
+  expressMode: false,
   authMode: 'login',
   pendingCheckout: false,
   avatarDraft: undefined,
   productImageDraft: undefined,
+  requestImageDraft: '',
   editingMemberEmail: '',
   purgedIds: new Set(),
   products: [],
@@ -45,6 +47,12 @@ export const state = {
   reviewRatingDraft: 5,
   appliedCoupon: null,
   useStampDiscount: false,
+  cancelModalOrderId: null,
+  cancelModalMode: 'cancel',
+  refundMethodDraft: 'promptpay',
+  adminCancelOrderId: null,
+  adminRefundOrderId: null,
+  adminRefundSlipBase64: '',
   cart: {},
   selectedCategory: 'ทั้งหมด',
   displayCategories: ['ทั้งหมด'],
@@ -66,7 +74,6 @@ export const state = {
     members: null,
     profile: null,
     myOrders: null,
-    integrations: null,
     dailyStats: null,
     leaderboard: null,
     costs: null,
@@ -101,6 +108,12 @@ export const statusMap = {
   cancelled: { label: 'ยกเลิกแล้ว', cls: 'bg-rose-100 text-rose-700' }
 };
 
+export const refundStatusMap = {
+  need_info: { label: '⚠️ รอส่งเลขบัญชีคืนเงิน', cls: 'bg-rose-600 text-white' },
+  requested: { label: '💸 รอแอดมินโอนคืน', cls: 'bg-amber-100 text-amber-800' },
+  completed: { label: '✅ คืนเงินเรียบร้อย', cls: 'bg-emerald-100 text-emerald-700' }
+};
+
 export const reqStatusMap = {
   open: { label: 'รอพิจารณา', cls: 'bg-slate-100 text-slate-600' },
   planned: { label: '🔥 กำลังหามาลง', cls: 'bg-amber-100 text-amber-800' },
@@ -108,7 +121,7 @@ export const reqStatusMap = {
 };
 
 export function clearUserListeners() {
-  ['orders', 'members', 'profile', 'myOrders', 'integrations', 'costs', 'coupons'].forEach(k => {
+  ['orders', 'members', 'profile', 'myOrders', 'costs', 'coupons'].forEach(k => {
     if (state.unsubs[k]) {
       state.unsubs[k]();
       state.unsubs[k] = null;
@@ -169,27 +182,37 @@ export function getBadgeStyle(badge) {
   return 'bg-slate-800 text-white';
 }
 
-export function renderProductMedia(p, heightClass = 'h-32') {
+export function renderProductMedia(p, heightClass = 'aspect-square') {
+  const isDetail = heightClass === 'h-48' || heightClass === 'detail';
+  const frameCls = isDetail
+    ? 'w-full h-64 sm:h-72 rounded-2xl'
+    : 'w-full aspect-square rounded-xl';
+
   const badgeHtml = p.badge
     ? `<span class="absolute top-2 left-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
     : '';
+
   let mediaHtml = '';
   if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
-    mediaHtml = `<img src="${p.photoData}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+    mediaHtml = `<div class="${frameCls} bg-white border border-slate-100 flex items-center justify-center overflow-hidden">
+      <img src="${p.photoData}" class="w-full h-full object-contain" alt="${escapeHtml(p.name)}">
+    </div>`;
   } else if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
-    mediaHtml = `<img src="${escapeHtml(p.icon.trim())}" class="w-full ${heightClass} object-cover rounded-xl bg-slate-100" alt="${escapeHtml(p.name)}">`;
+    mediaHtml = `<div class="${frameCls} bg-white border border-slate-100 flex items-center justify-center overflow-hidden">
+      <img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-contain" alt="${escapeHtml(p.name)}">
+    </div>`;
   } else {
-    mediaHtml = `<div class="w-full ${heightClass} rounded-xl bg-orange-50/70 flex items-center justify-center text-5xl">${escapeHtml(p.icon || '📦')}</div>`;
+    mediaHtml = `<div class="${frameCls} bg-orange-50/70 flex items-center justify-center ${isDetail ? 'text-6xl' : 'text-5xl'}">${escapeHtml(p.icon || '📦')}</div>`;
   }
   return `<div class="relative">${badgeHtml}${mediaHtml}</div>`;
 }
 
 export function renderProductThumb(p) {
   if (p.photoData && typeof p.photoData === 'string' && p.photoData.startsWith('data:image/')) {
-    return `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
+    return `<img src="${p.photoData}" class="w-full h-full object-contain bg-white" alt="">`;
   }
   if (p.icon && /^https?:\/\//i.test(p.icon.trim())) {
-    return `<img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-cover" alt="">`;
+    return `<img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-contain bg-white" alt="">`;
   }
   return escapeHtml(p.icon || '📦');
 }
@@ -247,22 +270,28 @@ export function renderAllCalendars() {
 
   const chkModal = document.getElementById('checkout-modal');
   if (chkModal && !chkModal.classList.contains('hidden')) {
-    if (state.selectedDeliveryDate && !isSelectableDeliveryDate(state.selectedDeliveryDate, today, closed)) {
+    if (state.expressMode) {
       state.selectedDeliveryDate = getFirstAvailableDeliveryDate(today, closed);
-    }
-    const lbl = document.getElementById('checkout-selected-date-label');
-    if (lbl) lbl.textContent = state.selectedDeliveryDate ? formatThaiDate(state.selectedDeliveryDate) : 'ไม่มีวันว่างใน 7 วันนี้';
-    const chkEl = document.getElementById('checkout-calendar-box');
-    if (chkEl) {
-      chkEl.innerHTML = buildCalendarHTML({
-        calKey: 'checkout',
-        mode: 'picker',
-        todayKey: today,
-        monthOffset: state.calOffset.checkout,
-        closedDates: closed,
-        selectedDate: state.selectedDeliveryDate,
-        clickAction: 'app.selectCheckoutDate'
-      });
+      const expLbl = document.getElementById('checkout-express-date-label');
+      if (expLbl) expLbl.textContent = state.selectedDeliveryDate ? formatThaiDate(state.selectedDeliveryDate) : 'ไม่มีวันว่างใน 7 วันนี้';
+    } else {
+      if (state.selectedDeliveryDate && !isSelectableDeliveryDate(state.selectedDeliveryDate, today, closed)) {
+        state.selectedDeliveryDate = getFirstAvailableDeliveryDate(today, closed);
+      }
+      const lbl = document.getElementById('checkout-selected-date-label');
+      if (lbl) lbl.textContent = state.selectedDeliveryDate ? formatThaiDate(state.selectedDeliveryDate) : 'ไม่มีวันว่างใน 7 วันนี้';
+      const chkEl = document.getElementById('checkout-calendar-box');
+      if (chkEl) {
+        chkEl.innerHTML = buildCalendarHTML({
+          calKey: 'checkout',
+          mode: 'picker',
+          todayKey: today,
+          monthOffset: state.calOffset.checkout,
+          closedDates: closed,
+          selectedDate: state.selectedDeliveryDate,
+          clickAction: 'app.selectCheckoutDate'
+        });
+      }
     }
   }
 

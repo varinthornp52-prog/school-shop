@@ -9,7 +9,6 @@ import {
 import { auth, db, ADMIN_UID } from "./config.js";
 import {
   escapeHtml,
-  compressProductImage,
   sendDiscordNotification
 } from "./utils.js";
 import {
@@ -26,6 +25,7 @@ import {
 } from "./state.js";
 import { renderAdminTrash } from "./admin-orders.js";
 import { renderStampWidgets, syncMonthlyLeaderboard } from "./engagement.js";
+import { openImageCropper } from "./cropper.js";
 
 // ---------- แสดงผลตั้งค่าร้าน, หมวดหมู่, รีเควสต์, กำไร, คูปอง และสต็อก ----------
 export function applySettingsToUI() {
@@ -103,16 +103,27 @@ export function renderAdminRequests() {
   box.innerHTML = state.requests.map(r => {
     const st = reqStatusMap[r.status] || reqStatusMap.open;
     const count = Number(r.voteCount || (r.voters || []).length);
+    const hasPhoto = r.photoData && typeof r.photoData === 'string' && r.photoData.startsWith('data:image/');
+    const thumbHtml = hasPhoto
+      ? `<button type="button" onclick="app.viewRequestImage('${r.id}')" title="กดเพื่อขยายรูปตัวอย่าง"
+          class="w-16 h-16 rounded-xl border border-slate-200 bg-white overflow-hidden shrink-0 hover:ring-2 hover:ring-violet-400 transition">
+          <img src="${r.photoData}" class="w-full h-full object-contain" alt="${escapeHtml(r.name)}">
+        </button>`
+      : '';
+
     return `
       <div class="bg-white rounded-2xl border p-3.5 space-y-2.5">
-        <div class="flex items-start justify-between gap-2">
-          <div class="min-w-0">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="font-bold text-sm text-slate-900">${escapeHtml(r.name)}</span>
-              <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+        <div class="flex items-start justify-between gap-2.5">
+          <div class="flex items-start gap-3 min-w-0 flex-1">
+            ${thumbHtml}
+            <div class="min-w-0">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-sm text-slate-900">${escapeHtml(r.name)}</span>
+                <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+              </div>
+              ${r.note ? `<p class="text-xs text-slate-500 mt-0.5">📝 ${escapeHtml(r.note)}</p>` : ''}
+              <p class="text-[11px] text-slate-400 mt-0.5">เสนอโดย ${escapeHtml(r.authorName || 'นักเรียน')} ${r.authorRoom ? `(${escapeHtml(r.authorRoom)})` : ''}</p>
             </div>
-            ${r.note ? `<p class="text-xs text-slate-500 mt-0.5">📝 ${escapeHtml(r.note)}</p>` : ''}
-            <p class="text-[11px] text-slate-400 mt-0.5">เสนอโดย ${escapeHtml(r.authorName || 'นักเรียน')} ${r.authorRoom ? `(${escapeHtml(r.authorRoom)})` : ''}</p>
           </div>
           <span class="shrink-0 px-3 py-1 rounded-xl bg-violet-50 text-violet-700 font-bold text-sm border border-violet-200">👍 ${count}</span>
         </div>
@@ -415,9 +426,10 @@ export const adminManageActions = {
     ['picking', 'orders', 'completed', 'trash', 'stock', 'dashboard', 'coupons', 'requests', 'members', 'settings'].forEach(t => {
       document.getElementById('admin-tab-' + t).classList.toggle('hidden', t !== tab);
       const btn = document.getElementById('tab-btn-' + t);
-      btn.className = t === tab
+      const rel = t === 'orders' ? ' relative' : '';
+      btn.className = (t === tab
         ? 'py-2.5 px-1 rounded-xl bg-orange-500 text-white'
-        : 'py-2.5 px-1 rounded-xl bg-white border text-slate-600';
+        : 'py-2.5 px-1 rounded-xl bg-white border text-slate-600') + rel;
     });
     if (tab === 'dashboard') renderAdminDashboard();
     if (tab === 'completed') this.renderAdminCompleted();
@@ -658,14 +670,24 @@ export const adminManageActions = {
     }
   },
 
-  // จัดการสินค้า, เซตคอมโบ/ถุงสุ่ม & ราคาทุน
+  // จัดการสินค้า, เซตคอมโบ/ถุงสุ่ม & ราคาทุน (พร้อมตัวจัดกรอบสี่เหลี่ยม 1:1)
   async handleProductImageSelect(e) {
-    const file = e.target.files[0];
+    const input = e.target;
+    const file = input.files[0];
     if (!file) return;
+    input.value = '';
     try {
-      const compressed = await compressProductImage(file);
-      state.productImageDraft = compressed;
-      document.getElementById('prod-img-preview').innerHTML = `<img src="${compressed}" class="w-full h-full object-cover" alt="">`;
+      const cropped = await openImageCropper({
+        file,
+        shape: 'square',
+        outputSize: 600,
+        quality: 0.85,
+        title: '✂️ จัดกรอบรูปสินค้า (1:1)',
+        subtitle: 'ลากจัดตำแหน่งและซูมให้พอดีกรอบสี่เหลี่ยม — หลังอัปจะแสดงตามนี้เป๊ะ'
+      });
+      if (!cropped) return;
+      state.productImageDraft = cropped;
+      document.getElementById('prod-img-preview').innerHTML = `<img src="${cropped}" class="w-full h-full object-contain bg-white" alt="">`;
       document.getElementById('prod-remove-img-btn').classList.remove('hidden');
     } catch {
       alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
@@ -738,7 +760,7 @@ export const adminManageActions = {
     const previewEl = document.getElementById('prod-img-preview');
     const removeBtn = document.getElementById('prod-remove-img-btn');
     if (p.photoData && p.photoData.startsWith('data:image/')) {
-      previewEl.innerHTML = `<img src="${p.photoData}" class="w-full h-full object-cover" alt="">`;
+      previewEl.innerHTML = `<img src="${p.photoData}" class="w-full h-full object-contain bg-white" alt="">`;
       removeBtn.classList.remove('hidden');
     } else {
       previewEl.innerHTML = '📷';

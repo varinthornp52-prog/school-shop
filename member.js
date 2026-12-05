@@ -11,7 +11,7 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { doc, setDoc, updateDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db } from "./config.js";
-import { escapeHtml, compressAvatar } from "./utils.js";
+import { escapeHtml } from "./utils.js";
 import {
   isSelectableDeliveryDate,
   getFirstAvailableDeliveryDate,
@@ -20,33 +20,53 @@ import {
 import {
   state,
   statusMap,
+  refundStatusMap,
   renderAvatarContent,
   getShopAvailability,
   updateCartBar,
   renderAllCalendars
 } from "./state.js";
 import { renderStampWidgets } from "./engagement.js";
+import { openImageCropper } from "./cropper.js";
 
 const googleProvider = new GoogleAuthProvider();
 
 // ---------- ส่วนแสดงผลมุมขวาบน, หน้าโปรไฟล์ และประวัติออเดอร์ของฉัน ----------
 export function updateMemberHeaderUI() {
+  const expressEnterBtn = document.getElementById('express-enter-btn');
+  const expressExitBtn = document.getElementById('express-exit-header-btn');
   const loginBtn = document.getElementById('member-login-btn');
   const profBtn = document.getElementById('member-profile-btn');
   const myOrdBtn = document.getElementById('my-orders-btn');
+  const adminBtn = document.getElementById('admin-open-btn');
   const avatarWrap = document.getElementById('header-avatar-wrap');
   const nickEl = document.getElementById('header-nickname');
 
-  if (!state.user) {
-    loginBtn.classList.remove('hidden');
-    profBtn.classList.add('hidden');
-    myOrdBtn.classList.add('hidden');
+  if (state.expressMode) {
+    expressEnterBtn?.classList.add('hidden');
+    expressExitBtn?.classList.remove('hidden');
+    loginBtn?.classList.add('hidden');
+    profBtn?.classList.add('hidden');
+    myOrdBtn?.classList.add('hidden');
+    adminBtn?.classList.add('hidden');
     return;
   }
 
-  loginBtn.classList.add('hidden');
-  profBtn.classList.remove('hidden');
-  myOrdBtn.classList.remove('hidden');
+  expressExitBtn?.classList.add('hidden');
+  adminBtn?.classList.remove('hidden');
+
+  if (!state.user) {
+    expressEnterBtn?.classList.remove('hidden');
+    loginBtn?.classList.remove('hidden');
+    profBtn?.classList.add('hidden');
+    myOrdBtn?.classList.add('hidden');
+    return;
+  }
+
+  expressEnterBtn?.classList.add('hidden');
+  loginBtn?.classList.add('hidden');
+  profBtn?.classList.remove('hidden');
+  myOrdBtn?.classList.remove('hidden');
 
   if (state.userProfile) {
     avatarWrap.innerHTML = renderAvatarContent(state.userProfile.photoData, '👤');
@@ -80,9 +100,13 @@ export function renderProfileView() {
 }
 
 export function renderMyOrders() {
-  const banner = document.getElementById('reschedule-alert-banner');
-  const needCount = state.myOrders.filter(o => o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed')).length;
-  if (banner) banner.classList.toggle('hidden', needCount === 0);
+  const reschedBanner = document.getElementById('reschedule-alert-banner');
+  const needReschedCount = state.myOrders.filter(o => o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed')).length;
+  if (reschedBanner) reschedBanner.classList.toggle('hidden', state.expressMode || needReschedCount === 0);
+
+  const refundBanner = document.getElementById('refund-info-alert-banner');
+  const needRefundCount = state.myOrders.filter(o => o.status === 'cancelled' && o.refundStatus === 'need_info').length;
+  if (refundBanner) refundBanner.classList.toggle('hidden', state.expressMode || needRefundCount === 0);
 
   const box = document.getElementById('my-orders-list');
   if (!box) return;
@@ -90,14 +114,39 @@ export function renderMyOrders() {
     box.innerHTML = '<p class="text-center text-sm text-slate-400 py-8">ยังไม่มีประวัติการสั่งซื้อครับ</p>';
     return;
   }
+
   box.innerHTML = state.myOrders.map(o => {
     const st = statusMap[o.status] || statusMap.pending;
+    const refSt = o.status === 'cancelled' && o.refundStatus ? refundStatusMap[o.refundStatus] : null;
     const isActive = o.status === 'pending' || o.status === 'confirmed';
+    const canCustomerCancel = isActive && !o.packed;
+    const needAction = o.needsReschedule || (o.status === 'cancelled' && o.refundStatus === 'need_info');
+
     const deliveryText = o.needsReschedule
       ? `<span class="text-rose-600 font-semibold">⚠️ วันเดิม (${formatThaiDate(o.rescheduleFrom)}) งดส่ง — กรุณาเลือกวันใหม่</span>`
       : `📅 นัดรับ: <strong>${formatThaiDate(o.deliveryDate)}</strong>`;
+
+    let refundInfoHtml = '';
+    if (o.status === 'cancelled') {
+      const parts = [];
+      if (o.cancelReason) {
+        parts.push(`<p class="text-rose-700">📝 เหตุผล: ${escapeHtml(o.cancelReason)}</p>`);
+      }
+      if (o.refundStatus === 'need_info') {
+        parts.push('<p class="text-rose-700 font-semibold">💸 แอดมินยกเลิกบิลนี้และรอโอนเงินคืน กรุณากดส่งเบอร์พร้อมเพย์หรือเลขบัญชีด้านล่างครับ</p>');
+      } else if (o.refundStatus === 'requested' || o.refundStatus === 'completed') {
+        const dest = o.refundMethod === 'promptpay'
+          ? `PromptPay ${escapeHtml(o.refundPromptPay || '-')}`
+          : `${escapeHtml(o.refundBank || '')} ${escapeHtml(o.refundAccount || '-')}`;
+        parts.push(`<p class="${o.refundStatus === 'completed' ? 'text-emerald-700' : 'text-amber-800'}">🏦 ช่องทางรับเงินคืน: <strong>${dest}</strong> (${escapeHtml(o.refundAccountName || '-')})</p>`);
+      }
+      if (parts.length) {
+        refundInfoHtml = `<div class="rounded-xl p-2.5 text-xs space-y-1 border ${o.refundStatus === 'completed' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50/70 border-rose-200'}">${parts.join('')}</div>`;
+      }
+    }
+
     return `
-      <div class="border rounded-2xl p-3.5 space-y-2.5 ${o.needsReschedule ? 'bg-rose-50/70 border-rose-300' : 'bg-slate-50/70'}">
+      <div class="border rounded-2xl p-3.5 space-y-2.5 ${needAction ? 'bg-rose-50/70 border-rose-300' : 'bg-slate-50/70'}">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
           <div class="flex items-center gap-1.5 flex-wrap">
@@ -105,6 +154,7 @@ export function renderMyOrders() {
             ${o.needsReschedule ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-rose-600 text-white">ต้องเลือกวันใหม่</span>` : ''}
             ${isActive && !o.needsReschedule && o.packed ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-violet-100 text-violet-700">🛍️ จัดถุงพร้อมรับแล้ว</span>` : ''}
             <span class="text-[11px] px-2.5 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+            ${refSt ? `<span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold ${refSt.cls}">${refSt.label}</span>` : ''}
           </div>
         </div>
         <p class="text-xs text-slate-600">${deliveryText} · 📍 ${escapeHtml(o.pickup || 'ห้อง ม.5/1')}</p>
@@ -113,13 +163,17 @@ export function renderMyOrders() {
           ${o.discount > 0 ? `<div class="flex justify-between text-emerald-700 font-medium border-t pt-1 mt-1"><span>🎟️ โค้ด ${escapeHtml(o.couponCode || '')}</span><span>-฿${Number(o.discount).toLocaleString()}</span></div>` : ''}
           ${o.stampDiscount > 0 ? `<div class="flex justify-between text-amber-700 font-medium ${o.discount > 0 ? '' : 'border-t pt-1 mt-1'}"><span>🎫 แลกแต้มสะสม (${Number(o.stampsUsed || 0)} ดวง)</span><span>-฿${Number(o.stampDiscount).toLocaleString()}</span></div>` : ''}
         </div>
+        ${refundInfoHtml}
         <div class="flex justify-between items-center pt-1 gap-2 flex-wrap">
           <div class="min-w-0">
             <p class="text-sm font-bold text-slate-900">รวม ฿${Number(o.total || 0).toLocaleString()}</p>
             ${o.note ? `<p class="text-[11px] text-slate-500 truncate">📝 ${escapeHtml(o.note)}</p>` : ''}
           </div>
-          <div class="flex gap-1.5">
+          <div class="flex gap-1.5 flex-wrap justify-end">
             ${o.needsReschedule && isActive ? `<button onclick="app.openRescheduleModal('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">📅 เลือกวันรับใหม่</button>` : ''}
+            ${canCustomerCancel ? `<button onclick="app.openCustomerCancelModal('${o.id}', 'cancel')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200">❌ ยกเลิก</button>` : ''}
+            ${o.status === 'cancelled' && o.refundStatus === 'need_info' ? `<button onclick="app.openCustomerCancelModal('${o.id}', 'refund_info')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white">🏦 ส่งเลขบัญชีรับเงินคืน</button>` : ''}
+            ${o.status === 'cancelled' && o.refundStatus === 'completed' && o.refundSlipData ? `<button onclick="app.viewRefundSlip('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🧾 ดูสลิปคืนเงิน</button>` : ''}
             <button onclick="app.reorder('${o.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white">🔁 สั่งซ้ำ</button>
           </div>
         </div>
@@ -327,12 +381,22 @@ export const memberActions = {
   },
 
   async handleAvatarSelect(e) {
-    const file = e.target.files[0];
+    const input = e.target;
+    const file = input.files[0];
     if (!file) return;
+    input.value = '';
     try {
-      const compressed = await compressAvatar(file);
-      state.avatarDraft = compressed;
-      document.getElementById('prof-edit-avatar').innerHTML = renderAvatarContent(compressed, '👤');
+      const cropped = await openImageCropper({
+        file,
+        shape: 'circle',
+        outputSize: 320,
+        quality: 0.84,
+        title: '⭕ จัดกรอบรูปโปรไฟล์',
+        subtitle: 'ลากรูปเพื่อจัดตำแหน่ง และซูมให้พอดีในกรอบวงกลม'
+      });
+      if (!cropped) return;
+      state.avatarDraft = cropped;
+      document.getElementById('prof-edit-avatar').innerHTML = renderAvatarContent(cropped, '👤');
       document.getElementById('prof-remove-avatar-btn').classList.remove('hidden');
     } catch {
       alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');

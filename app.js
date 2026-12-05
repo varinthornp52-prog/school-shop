@@ -19,6 +19,7 @@ import {
   memberActions
 } from "./member.js";
 import {
+  applyExpressModeUI,
   renderCategories,
   renderRequestsModal,
   storeActions
@@ -45,6 +46,8 @@ import {
   renderProductDetailModal,
   engagementActions
 } from "./engagement.js";
+import { refundActions } from "./refund.js";
+import { cropperActions } from "./cropper.js";
 
 // รวมคำสั่งทุกโมดูลเข้าสู่ window.app
 window.app = {
@@ -52,7 +55,13 @@ window.app = {
   ...storeActions,
   ...adminOrderActions,
   ...adminManageActions,
-  ...engagementActions
+  ...engagementActions,
+  ...refundActions,
+  ...cropperActions,
+  switchAdminTab(tab) {
+    adminManageActions.switchAdminTab.call(this, tab);
+    document.getElementById('tab-btn-orders')?.classList.add('relative');
+  }
 };
 
 function subscribeLeaderboard(monthKey) {
@@ -69,6 +78,7 @@ subscribeLeaderboard(getMonthKey(state.currentDateKey));
 renderAllCalendars();
 renderStampWidgets();
 renderLeaderboardSidebar();
+applyExpressModeUI();
 
 setInterval(() => {
   const nowKey = getBangkokNow().dateKey;
@@ -81,6 +91,13 @@ setInterval(() => {
   }
   updateLiveAvailabilityUI();
 }, 1000);
+
+// ฟังลิงก์ Discord Webhook ตลอดเวลา (รองรับแจ้งเตือนจากทั้งสมาชิกและโหมดสั่งด่วน)
+onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
+  state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
+  const input = document.getElementById('set-discord-webhook');
+  if (input) input.value = state.discordWebhookUrl;
+});
 
 // ฟังรายการรีวิวสินค้าทั้งหมด
 onSnapshot(collection(db, 'reviews'), (snap) => {
@@ -163,27 +180,23 @@ onAuthStateChanged(auth, (user) => {
   state.myOrders = [];
   state.members = [];
   state.coupons = [];
-  state.discordWebhookUrl = '';
+
+  if (state.user && state.expressMode) {
+    state.expressMode = false;
+  }
 
   renderRequestsModal();
 
   if (!state.user) {
-    updateMemberHeaderUI();
-    renderMyOrders();
+    applyExpressModeUI();
     renderAllCalendars();
     renderStampWidgets();
     renderLeaderboardSidebar();
-    renderCategories();
-    window.app.renderProducts();
     renderProductDetailModal();
     return;
   }
 
-  state.unsubs.integrations = onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
-    state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
-    const input = document.getElementById('set-discord-webhook');
-    if (input) input.value = state.discordWebhookUrl;
-  });
+  applyExpressModeUI();
 
   state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
     state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;

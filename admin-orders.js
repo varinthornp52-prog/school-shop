@@ -1,12 +1,17 @@
 import {
-  doc, setDoc, updateDoc, deleteDoc, runTransaction, increment
+  doc, setDoc, updateDoc, deleteDoc, increment
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./config.js";
 import { escapeHtml } from "./utils.js";
-import { isWeekendKey, formatThaiDate } from "./calendar.js";
+import {
+  isWeekendKey,
+  getFirstAvailableDeliveryDate,
+  formatThaiDate
+} from "./calendar.js";
 import {
   state,
   statusMap,
+  refundStatusMap,
   RETENTION_DAYS,
   RETENTION_MS,
   getDaysRemaining,
@@ -14,6 +19,21 @@ import {
   calculateEarnedStamps
 } from "./state.js";
 import { syncMonthlyLeaderboard } from "./engagement.js";
+
+// ---------- ตัวช่วยคำนวณบิลที่รอจัดการคืนเงิน / คืนสต็อก ----------
+function getRefundAlertLists() {
+  const visible = state.orders.filter(o => !o.isTrashed && o.status === 'cancelled');
+  const pendingAll = visible.filter(o =>
+    o.refundStatus === 'requested' ||
+    o.refundStatus === 'need_info' ||
+    (o.cancelledBy === 'customer' && !o.stockRestored)
+  );
+  const urgent = pendingAll.filter(o =>
+    o.refundStatus === 'requested' ||
+    (o.cancelledBy === 'customer' && !o.stockRestored)
+  );
+  return { pendingAll, urgent };
+}
 
 // ---------- ระบบลบรายการหมดอายุ (ครบ 30 วัน) อัตโนมัติ ----------
 export async function autoPurgeExpiredOrders() {
@@ -40,6 +60,7 @@ export function renderPickingList() {
   const box = document.getElementById('admin-tab-picking');
   if (!box) return;
 
+  const { urgent } = getRefundAlertLists();
   const activeOrders = state.orders.filter(o => !o.needsReschedule && !o.isTrashed && (o.status === 'pending' || o.status === 'confirmed'));
   const confirmedOrders = activeOrders.filter(o => o.status === 'confirmed');
   const pendingOrders = activeOrders.filter(o => o.status === 'pending');
@@ -59,6 +80,14 @@ export function renderPickingList() {
   const entries = Object.entries(totals).sort((a, b) => b[1] - a[1]);
 
   box.innerHTML = `
+    ${urgent.length > 0 ? `
+      <div class="p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
+        <span>💸 <strong>มีคำขอยกเลิก / รอโอนเงินคืน ${urgent.length} บิล!</strong> รีบตรวจสอบและโอนคืนให้ลูกค้าครับ</span>
+        <button onclick="app.switchAdminTab('orders'); app.setOrderFilter('refund_pending')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0">
+          ไปหน้าคืนเงิน →
+        </button>
+      </div>` : ''}
+
     <div class="grid grid-cols-3 gap-2.5">
       <div class="bg-white p-3.5 rounded-2xl border">
         <p class="text-[11px] text-slate-500">ล็อตนี้ (ยืนยัน/รอตรวจ)</p>
@@ -136,6 +165,7 @@ export function renderAdminTrash() {
 
   listEl.innerHTML = trashed.map(o => {
     const st = statusMap[o.status] || statusMap.pending;
+    const refSt = o.status === 'cancelled' && o.refundStatus ? refundStatusMap[o.refundStatus] : null;
     const daysLeft = getDaysRemaining(o.trashedAtMs);
     const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : '-';
     return `
@@ -144,7 +174,9 @@ export function renderAdminTrash() {
           <div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-bold text-sm text-slate-700 line-through">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+              ${o.isExpress ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800">⚡ สั่งด่วน</span>` : ''}
               <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+              ${refSt ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${refSt.cls}">${refSt.label}</span>` : ''}
               ${o.deliveryDate ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">📅 ${formatThaiDate(o.deliveryDate)}</span>` : ''}
               <span class="text-[11px] px-2 py-0.5 rounded-full bg-rose-50 text-rose-600 font-medium">⏳ ลบถาวรใน ${daysLeft} วัน</span>
             </div>
@@ -208,23 +240,45 @@ export const adminOrderActions = {
       !o.isTrashed && !o.needsReschedule && o.deliveryDate === dateKey &&
       (o.status === 'pending' || o.status === 'confirmed')
     );
-    if (!confirm(`ยืนยันงดส่งวัน ${formatThaiDate(dateKey)}?\n• ระบบจะปิดวันนี้บนปฏิทินอัตโนมัติ\n• ส่งคืน ${affected.length} บิลให้ลูกค้าเลือกวันรับใหม่ (ภายใน 7 วัน)`)) return;
+    const expressAffected = affected.filter(o => o.isExpress);
+    const memberAffected = affected.filter(o => !o.isExpress);
+
+    const extraExpressNote = expressAffected.length > 0
+      ? `\n• บิลโหมดสั่งด่วน ${expressAffected.length} บิล จะถูกเลื่อนไปวันเปิดส่งถัดไปที่เร็วที่สุดให้อัตโนมัติ`
+      : '';
+    if (!confirm(`ยืนยันงดส่งวัน ${formatThaiDate(dateKey)}?\n• ระบบจะปิดวันนี้บนปฏิทินอัตโนมัติ\n• ส่งคืนบิลสมาชิก ${memberAffected.length} บิล ให้ลูกค้าเลือกวันรับใหม่ (ภายใน 7 วัน)${extraExpressNote}`)) return;
 
     try {
       const closed = new Set(state.settings.closedDeliveryDates || []);
       closed.add(dateKey);
-      await setDoc(doc(db, 'settings', 'shop'), { closedDeliveryDates: [...closed] }, { merge: true });
+      const closedArr = [...closed];
+      await setDoc(doc(db, 'settings', 'shop'), { closedDeliveryDates: closedArr }, { merge: true });
+
+      const nextExpressDate = getFirstAvailableDeliveryDate(state.currentDateKey, closedArr);
 
       for (const o of affected) {
-        await updateDoc(doc(db, 'orders', o.id), {
-          needsReschedule: true,
-          rescheduleFrom: dateKey,
-          deliveryDate: '',
-          packed: false
-        });
+        if (o.isExpress) {
+          await updateDoc(doc(db, 'orders', o.id), {
+            deliveryDate: nextExpressDate || '',
+            needsReschedule: false,
+            rescheduleFrom: dateKey,
+            packed: false
+          });
+        } else {
+          await updateDoc(doc(db, 'orders', o.id), {
+            needsReschedule: true,
+            rescheduleFrom: dateKey,
+            deliveryDate: '',
+            packed: false
+          });
+        }
       }
       state.orderDateFilter = 'all';
-      alert(`ยกเลิกการจัดส่งวัน ${formatThaiDate(dateKey)} และแจ้งลูกค้าทั้ง ${affected.length} บิลเรียบร้อยครับ!`);
+      const doneParts = [`แจ้งสมาชิก ${memberAffected.length} บิลให้เลือกวันใหม่`];
+      if (expressAffected.length > 0) {
+        doneParts.push(`เลื่อนบิลสั่งด่วน ${expressAffected.length} บิลเป็น ${nextExpressDate ? formatThaiDate(nextExpressDate) : '-'}`);
+      }
+      alert(`ยกเลิกการจัดส่งวัน ${formatThaiDate(dateKey)} เรียบร้อยครับ! (${doneParts.join(' · ')})`);
     } catch (err) {
       alert('ยกเลิกไม่สำเร็จ: ' + err.message);
     }
@@ -272,9 +326,12 @@ export const adminOrderActions = {
     }
   },
 
-  // แท็บออเดอร์ (แยกตามวันจัดส่ง & ตัวกรองสถานะ)
+  // แท็บออเดอร์ (แยกตามวันจัดส่ง, ตัวกรองสถานะ & คืนเงิน)
   setOrderFilter(f) {
     state.orderFilter = f;
+    if (f === 'refund_pending' || f === 'cancelled') {
+      state.orderDateFilter = 'all';
+    }
     this.renderAdminOrders();
   },
 
@@ -284,17 +341,53 @@ export const adminOrderActions = {
     const listEl = document.getElementById('admin-orders-list');
     if (!listEl) return;
 
+    const { pendingAll: refundPendingOrders, urgent: urgentRefundOrders } = getRefundAlertLists();
+
+    // อัปเดตตัวเลขแจ้งเตือนสีแดงบนปุ่มแท็บ "📦 ออเดอร์"
+    const tabBtnOrders = document.getElementById('tab-btn-orders');
+    tabBtnOrders?.classList.add('relative');
+    const tabBadge = document.getElementById('tab-orders-refund-badge');
+    if (tabBadge) {
+      tabBadge.textContent = urgentRefundOrders.length;
+      tabBadge.classList.toggle('hidden', urgentRefundOrders.length === 0);
+    }
+
+    // อัปเดตแถบแจ้งเตือนรอคืนเงินด้านบนแท็บออเดอร์
+    const refundBar = document.getElementById('admin-refund-alert-bar');
+    const refundText = document.getElementById('admin-refund-alert-text');
+    if (refundBar && refundText) {
+      const reqCount = refundPendingOrders.filter(o => o.refundStatus === 'requested').length;
+      const restockCount = refundPendingOrders.filter(o => o.cancelledBy === 'customer' && !o.stockRestored && o.refundStatus !== 'requested').length;
+      const waitCount = refundPendingOrders.filter(o => o.refundStatus === 'need_info').length;
+      const parts = [];
+      if (reqCount > 0) parts.push(`รอโอนคืน ${reqCount} บิล`);
+      if (restockCount > 0) parts.push(`รอคืนสต็อก ${restockCount} บิล`);
+      if (waitCount > 0) parts.push(`รอลูกค้าส่งเลขบัญชี ${waitCount} บิล`);
+      refundBar.classList.toggle('hidden', parts.length === 0);
+      if (parts.length) refundText.textContent = `💸 แจ้งเตือนคืนเงิน/ยกเลิก: ${parts.join(' · ')}`;
+    }
+
     const visibleOrders = state.orders.filter(o => !o.isTrashed && o.status !== 'delivered');
     const activeOrders = visibleOrders.filter(o => !o.needsReschedule && (o.status === 'pending' || o.status === 'confirmed'));
     const packedActive = activeOrders.filter(o => o.packed).length;
     summaryEl.textContent = `กำลังดำเนินการ ${activeOrders.length} บิล · จัดใส่ถุงแล้ว ${packedActive}/${activeOrders.length} บิล`;
 
     filtersEl.innerHTML = [
-      ['all', 'ทั้งหมด'], ['pending', 'รอตรวจสลิป'], ['confirmed', 'ยืนยันแล้ว'],
-      ['unpacked', 'ยังไม่จัดถุง'], ['packed', '🛍️ พร้อมส่งมอบ'], ['cancelled', 'ยกเลิก']
-    ].map(([k, lbl]) => `
-      <button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition ${state.orderFilter === k ? 'bg-slate-900 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'}">${lbl}</button>
-    `).join('');
+      ['all', 'ทั้งหมด'],
+      ['pending', 'รอตรวจสลิป'],
+      ['confirmed', 'ยืนยันแล้ว'],
+      ['unpacked', 'ยังไม่จัดถุง'],
+      ['packed', '🛍️ พร้อมส่งมอบ'],
+      ['refund_pending', refundPendingOrders.length > 0 ? `💸 รอคืนเงิน (${refundPendingOrders.length})` : '💸 รอคืนเงิน'],
+      ['cancelled', 'ยกเลิก']
+    ].map(([k, lbl]) => {
+      const isRefundBtn = k === 'refund_pending' && refundPendingOrders.length > 0;
+      const activeCls = isRefundBtn ? 'bg-rose-600 text-white shadow-sm' : 'bg-slate-900 text-white';
+      const inactiveCls = isRefundBtn
+        ? 'bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold'
+        : 'bg-slate-100 hover:bg-slate-200 text-slate-600';
+      return `<button onclick="app.setOrderFilter('${k}')" class="px-3 py-1.5 rounded-full text-xs font-medium shrink-0 transition ${state.orderFilter === k ? activeCls : inactiveCls}">${lbl}</button>`;
+    }).join('');
 
     const countMap = getDeliveryCountMap();
     const deliveryDates = Object.keys(countMap).sort();
@@ -336,7 +429,13 @@ export const adminOrderActions = {
       let matchFilter = true;
       if (state.orderFilter === 'unpacked') matchFilter = isActive && !o.packed;
       else if (state.orderFilter === 'packed') matchFilter = isActive && !!o.packed;
-      else if (state.orderFilter !== 'all') matchFilter = o.status === state.orderFilter;
+      else if (state.orderFilter === 'refund_pending') {
+        matchFilter = o.status === 'cancelled' && (
+          o.refundStatus === 'requested' ||
+          o.refundStatus === 'need_info' ||
+          (o.cancelledBy === 'customer' && !o.stockRestored)
+        );
+      } else if (state.orderFilter !== 'all') matchFilter = o.status === state.orderFilter;
 
       const matchKw = !kw ||
         (o.orderCode || '').toLowerCase().includes(kw) ||
@@ -355,15 +454,45 @@ export const adminOrderActions = {
 
     listEl.innerHTML = filtered.map(o => {
       const st = statusMap[o.status] || statusMap.pending;
+      const refSt = o.status === 'cancelled' && o.refundStatus ? refundStatusMap[o.refundStatus] : null;
       const isActive = o.status === 'pending' || o.status === 'confirmed';
+      const needsRefundUrgent = o.status === 'cancelled' && (o.refundStatus === 'requested' || (o.cancelledBy === 'customer' && !o.stockRestored));
       const timeStr = o.createdAt?.toDate ? o.createdAt.toDate().toLocaleString('th-TH', { dateStyle: 'short', timeStyle: 'short' }) : 'เมื่อสักครู่';
+
+      const cardBorder = needsRefundUrgent
+        ? 'border-rose-400 bg-rose-50/40 ring-1 ring-rose-200'
+        : (o.needsReschedule
+            ? 'border-rose-300 bg-rose-50/30'
+            : (isActive && o.packed ? 'border-violet-300 ring-1 ring-violet-100' : 'border-slate-200'));
+
+      let cancelBoxHtml = '';
+      if (o.status === 'cancelled') {
+        const lines = [];
+        const who = o.cancelledBy === 'customer' ? 'ลูกค้ากดยกเลิกเอง' : 'แอดมินยกเลิก';
+        lines.push(`<p class="font-semibold text-rose-800">🚫 ${who}${o.cancelReason ? ` · เหตุผล: ${escapeHtml(o.cancelReason)}` : ''}</p>`);
+        if (o.refundStatus === 'need_info') {
+          lines.push('<p class="text-rose-700">⏳ ส่งแจ้งเตือนไปที่ลูกค้าแล้ว กำลังรอลูกค้ากรอก PromptPay / เลขบัญชีส่งกลับมา</p>');
+        } else if (o.refundStatus === 'requested' || o.refundStatus === 'completed') {
+          const dest = o.refundMethod === 'promptpay'
+            ? `PromptPay: <strong>${escapeHtml(o.refundPromptPay || '-')}</strong>`
+            : `${escapeHtml(o.refundBank || '')} เลขบัญชี <strong>${escapeHtml(o.refundAccount || '-')}</strong>`;
+          lines.push(`<p class="${o.refundStatus === 'completed' ? 'text-emerald-700' : 'text-amber-900'}">🏦 ${dest} (${escapeHtml(o.refundAccountName || '-')})</p>`);
+        }
+        if (o.cancelledBy === 'customer' && !o.stockRestored) {
+          lines.push('<p class="text-rose-700">📦 สต็อกและโควตายังไม่ได้คืนเข้าคลัง (จะคืนให้อัตโนมัติเมื่อกดโอนคืน หรือกดปุ่มคืนสต็อก)</p>');
+        }
+        cancelBoxHtml = `<div class="rounded-xl p-2.5 text-xs space-y-1 border ${o.refundStatus === 'completed' ? 'bg-emerald-50/70 border-emerald-200' : 'bg-rose-50 border-rose-200'}">${lines.join('')}</div>`;
+      }
+
       return `
-        <div class="bg-white rounded-2xl border ${o.needsReschedule ? 'border-rose-300 bg-rose-50/30' : (isActive && o.packed ? 'border-violet-300 ring-1 ring-violet-100' : 'border-slate-200')} p-4 space-y-3">
+        <div class="bg-white rounded-2xl border ${cardBorder} p-4 space-y-3">
           <div class="flex items-start justify-between gap-2">
             <div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-sm text-orange-600">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+                ${o.isExpress ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800 border border-amber-200">⚡ สั่งด่วน</span>` : ''}
                 <span class="text-[11px] px-2 py-0.5 rounded-full font-medium ${st.cls}">${st.label}</span>
+                ${refSt ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold ${refSt.cls}">${refSt.label}</span>` : ''}
                 ${o.stampsAwarded > 0 ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800">★ +${o.stampsAwarded} ดวง</span>` : ''}
                 ${o.needsReschedule
                   ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-rose-100 text-rose-700">⏳ รอเปลี่ยนวัน</span>`
@@ -374,7 +503,7 @@ export const adminOrderActions = {
                 ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}
                 ${o.studentId ? `<span class="text-xs font-normal text-slate-400">· รหัส ${escapeHtml(o.studentId)}</span>` : ''}
               </p>
-              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact)} · 🕒 ${timeStr}</p>
+              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact || '-')} · 🕒 ${timeStr}</p>
               ${o.note ? `<p class="text-xs text-amber-700 mt-0.5">📝 ${escapeHtml(o.note)}</p>` : ''}
             </div>
             <div class="text-right">
@@ -386,12 +515,16 @@ export const adminOrderActions = {
           <div class="bg-slate-50 rounded-xl p-2.5 text-xs space-y-1">
             ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${(it.price * it.qty).toLocaleString()}</span></div>`).join('')}
           </div>
+          ${cancelBoxHtml}
           <div class="flex flex-wrap items-center gap-2 pt-1">
             ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 font-medium">🧾 ดูสลิป</button>` : ''}
             ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white">✅ ยืนยันยอด</button>` : ''}
             ${isActive && !o.needsReschedule ? `<button onclick="app.toggleOrderPacked('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl font-medium ${o.packed ? 'bg-violet-100 text-violet-800 border border-violet-300' : 'bg-violet-600 hover:bg-violet-700 text-white'}">${o.packed ? '↩️ ยกเลิกติ๊กถุง' : '🛍️ จัดใส่ถุงแล้ว'}</button>` : ''}
             ${o.status === 'confirmed' && !o.needsReschedule ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white">🎒 มารับของแล้ว</button>` : ''}
-            ${o.status !== 'cancelled' ? `<button onclick="app.cancelOrder('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 text-rose-600 border border-rose-200">ยกเลิก & คืนสต็อก</button>` : ''}
+            ${o.status !== 'cancelled' ? `<button onclick="app.openAdminCancelChoiceModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200">ยกเลิก & คืนสต็อก</button>` : ''}
+            ${o.status === 'cancelled' && o.refundStatus === 'requested' ? `<button onclick="app.openAdminRefundModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold shadow-sm">💸 โอนคืน & แนบสลิป</button>` : ''}
+            ${o.status === 'cancelled' && !o.stockRestored && o.refundStatus !== 'requested' ? `<button onclick="app.adminRestoreCancelledStock('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-semibold">♻️ คืนสต็อกบิลนี้</button>` : ''}
+            ${o.status === 'cancelled' && o.refundStatus === 'completed' && o.refundSlipData ? `<button onclick="app.viewRefundSlip('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-medium">🧾 สลิปคืนเงิน</button>` : ''}
             <button onclick="app.moveOrderToTrash('${o.id}')" class="ml-auto text-xs px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-rose-100 text-slate-600 hover:text-rose-700">🗑️ ลบ</button>
           </div>
         </div>`;
@@ -436,6 +569,7 @@ export const adminOrderActions = {
             <div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-sm text-emerald-700">${escapeHtml(o.orderCode || o.id.slice(0, 6))}</span>
+                ${o.isExpress ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800">⚡ สั่งด่วน</span>` : ''}
                 <span class="text-[11px] px-2 py-0.5 rounded-full font-medium bg-emerald-100 text-emerald-800">✅ สำเร็จ</span>
                 ${o.stampsAwarded > 0 ? `<span class="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-amber-100 text-amber-800">★ +${o.stampsAwarded} ดวง</span>` : ''}
                 ${o.deliveryDate ? `<span class="text-[11px] px-2 py-0.5 rounded-full bg-orange-50 text-orange-700">📅 ${formatThaiDate(o.deliveryDate)}</span>` : ''}
@@ -443,7 +577,7 @@ export const adminOrderActions = {
                 <span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">⏳ เหลือ ${daysLeft} วัน</span>
               </div>
               <p class="font-semibold text-sm mt-1">${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room)}</p>
-              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact)} · 🕒 สั่งเมื่อ ${timeStr}</p>
+              <p class="text-xs text-slate-500">💬 ${escapeHtml(o.contact || '-')} · 🕒 สั่งเมื่อ ${timeStr}</p>
             </div>
             <div class="text-right">
               <span class="font-bold text-lg text-slate-900">฿${Number(o.total || 0).toLocaleString()}</span>
@@ -510,7 +644,7 @@ export const adminOrderActions = {
     }
   },
 
-  // อัปเดตสถานะบิล, แจกแต้มสะสม, ดูสลิป, ยกเลิก & คืนสต็อก
+  // อัปเดตสถานะบิล, แจกแต้มสะสม & ดูสลิป
   async toggleOrderPacked(orderId) {
     const o = state.orders.find(x => x.id === orderId);
     if (!o) return;
@@ -529,8 +663,8 @@ export const adminOrderActions = {
     if (!o) return;
     const payload = { status };
 
-    // บวกแต้มสะสมให้ลูกค้าเมื่อยืนยันสลิปครั้งแรก
-    if ((status === 'confirmed' || status === 'delivered') && o.userId && Number(o.stampsAwarded || 0) === 0) {
+    // บวกแต้มสะสมให้ลูกค้าสมาชิกเมื่อยืนยันสลิปครั้งแรก (ไม่แจกในโหมดสั่งด่วน)
+    if ((status === 'confirmed' || status === 'delivered') && o.userId && !o.isExpress && Number(o.stampsAwarded || 0) === 0) {
       const earned = calculateEarnedStamps(o.total);
       if (earned > 0) {
         try {
@@ -545,66 +679,6 @@ export const adminOrderActions = {
       payload.packed = true;
     }
     await updateDoc(doc(db, 'orders', orderId), payload);
-    syncMonthlyLeaderboard();
-  },
-
-  async cancelOrder(orderId) {
-    const o = state.orders.find(x => x.id === orderId);
-    if (!o || o.status === 'cancelled') return;
-    const usedStamps = Number(o.stampsUsed || 0);
-    const awardedStamps = Number(o.stampsAwarded || 0);
-    const stampMsg = (usedStamps > 0 || awardedStamps > 0) ? ' + ปรับคืนแต้มสะสม' : '';
-    if (!confirm(`ยืนยันยกเลิกออเดอร์ ${o.orderCode} และคืนสต็อก + โควตารายวัน${stampMsg}ทั้งหมด?`)) return;
-
-    await updateDoc(doc(db, 'orders', orderId), {
-      status: 'cancelled',
-      needsReschedule: false,
-      stampsAwarded: 0
-    });
-
-    for (const it of (o.items || [])) {
-      try { await updateDoc(doc(db, 'products', it.productId), { stock: increment(it.qty) }); } catch {}
-    }
-
-    if (o.userId && (usedStamps > 0 || awardedStamps > 0)) {
-      const userRef = doc(db, 'users', o.userId);
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(userRef);
-          if (!snap.exists()) return;
-          const cur = Number(snap.data().stamps || 0);
-          const next = Math.max(0, cur + usedStamps - awardedStamps);
-          tx.update(userRef, { stamps: next });
-        });
-      } catch {}
-    }
-
-    if (o.dateKey) {
-      const totalQty = (o.items || []).reduce((sum, it) => sum + Number(it.qty || 0), 0);
-      const statRef = doc(db, 'dailyStats', o.dateKey);
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(statRef);
-          if (!snap.exists()) return;
-          tx.update(statRef, {
-            orderCount: Math.max(0, Number(snap.data().orderCount || 0) - 1),
-            itemCount: Math.max(0, Number(snap.data().itemCount || 0) - totalQty)
-          });
-        });
-      } catch {}
-    }
-
-    if (o.couponCode) {
-      const cpRef = doc(db, 'coupons', o.couponCode);
-      try {
-        await runTransaction(db, async (tx) => {
-          const snap = await tx.get(cpRef);
-          if (!snap.exists()) return;
-          tx.update(cpRef, { usedCount: Math.max(0, Number(snap.data().usedCount || 0) - 1) });
-        });
-      } catch {}
-    }
-
     syncMonthlyLeaderboard();
   }
 };

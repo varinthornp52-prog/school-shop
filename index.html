@@ -27,6 +27,12 @@
         <p id="header-cutoff-note" class="text-xs text-slate-500 truncate mt-0.5">สั่งได้ทุกวัน เลือกรับของที่ห้อง ม.5/1</p>
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
+        <button id="express-enter-btn" onclick="app.enterExpressMode()" class="text-xs font-semibold px-2.5 py-2 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300 transition">
+          ⚡ สั่งด่วน
+        </button>
+        <button id="express-exit-header-btn" onclick="app.exitExpressMode()" class="hidden text-xs font-semibold px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white transition">
+          ← ออกจากสั่งด่วน
+        </button>
         <button id="member-login-btn" onclick="app.openMemberAuth()" class="text-xs font-semibold px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
           👤 เข้าสู่ระบบ
         </button>
@@ -39,7 +45,7 @@
           </span>
           <span id="header-nickname" class="text-xs font-semibold truncate">โปรไฟล์</span>
         </button>
-        <button onclick="app.openAdmin()" title="หลังบ้านเจ้าของร้าน" class="text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
+        <button id="admin-open-btn" onclick="app.openAdmin()" title="หลังบ้านเจ้าของร้าน" class="text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
           ⚙️
         </button>
       </div>
@@ -48,6 +54,17 @@
 
   <!-- หน้าร้าน (Storefront) + แถบขวา (สะสมแต้ม / บอร์ดนักช้อป / ปฏิทิน) -->
   <main id="storefront-view" class="max-w-6xl mx-auto px-4 pt-4">
+    <!-- แถบแจ้งเตือนโหมดสั่งด่วน -->
+    <div id="express-mode-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <p class="font-bold">⚡ โหมดสั่งด่วน (ไม่สมัครสมาชิก)</p>
+        <p class="text-xs text-amber-800">สั่งของได้อย่างเดียว · รับของวันเปิดส่งที่เร็วที่สุดอัตโนมัติ · ไม่สะสมแต้ม · <strong>ไม่สามารถยกเลิกรายการได้</strong></p>
+      </div>
+      <button onclick="app.exitExpressMode()" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold shrink-0">
+        ← กลับโหมดปกติ
+      </button>
+    </div>
+
     <!-- แถบแจ้งเตือนหากมีออเดอร์ถูกเลื่อนวันส่ง -->
     <div id="reschedule-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
       <span>⚠️ <strong>มีออเดอร์ต้องเลือกวันรับของใหม่!</strong> เนื่องจากวันเดิมงดจัดส่ง</span>
@@ -56,7 +73,15 @@
       </button>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
+    <!-- แถบแจ้งเตือนหากแอดมินยกเลิกบิลและขอข้อมูลรับเงินคืน -->
+    <div id="refund-info-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-400 text-rose-900 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
+      <span>💸 <strong>มีออเดอร์รอโอนเงินคืน!</strong> แอดมินยกเลิกรายการและรอช่องทางรับเงินคืนจากคุณ</span>
+      <button onclick="app.openMyOrders()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
+        🏦 ส่งเลขบัญชีรับเงินคืน
+      </button>
+    </div>
+
+    <div id="storefront-layout-grid" class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
       <!-- ฝั่งซ้าย: สินค้า -->
       <div class="min-w-0">
         <div class="mb-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
@@ -78,7 +103,7 @@
           <div class="flex gap-2">
             <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา เซตคอมโบ..." oninput="app.renderProducts()"
               class="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
-            <button onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+            <button id="request-open-btn" onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
               <span>💡</span>
               <span class="hidden sm:inline">รีเควสต์ของ</span>
               <span class="sm:hidden">รีเควสต์</span>
@@ -94,7 +119,7 @@
       </div>
 
       <!-- ฝั่งขวา: บัตรสะสมแต้ม + บอร์ดนักช้อป + ปฏิทินวันจัดส่ง -->
-      <aside class="space-y-4 lg:sticky lg:top-20">
+      <aside id="storefront-sidebar" class="space-y-4 lg:sticky lg:top-20">
         <!-- บัตรสะสมแต้ม -->
         <div id="store-stamp-card" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <h2 class="font-bold text-sm text-slate-900">🎫 บัตรสะสมแต้ม</h2>
@@ -184,6 +209,12 @@
           ลืมรหัสผ่าน? ส่งลิงก์ตั้งรหัสผ่านใหม่ทางอีเมล
         </button>
       </form>
+
+      <div class="border-t pt-3">
+        <button type="button" onclick="app.enterExpressModeFromAuth()" class="w-full py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold transition">
+          ⚡ สั่งด่วนโดยไม่สมัครสมาชิก (รับของวันเร็วที่สุด · ยกเลิกไม่ได้)
+        </button>
+      </div>
     </div>
   </div>
 
@@ -262,7 +293,7 @@
           </div>
           <input id="prof-avatar-input" type="file" accept="image/*" class="hidden" onchange="app.handleAvatarSelect(event)">
           <div class="flex items-center gap-3 text-xs">
-            <label for="prof-avatar-input" class="text-orange-600 hover:underline font-medium cursor-pointer">เลือกรูปโปรไฟล์</label>
+            <label for="prof-avatar-input" class="text-orange-600 hover:underline font-medium cursor-pointer">เลือกรูปและจัดกรอบวงกลม</label>
             <button id="prof-remove-avatar-btn" type="button" onclick="app.removeAvatar()" class="hidden text-rose-500 hover:underline">ลบรูป</button>
           </div>
         </div>
@@ -364,13 +395,92 @@
     </div>
   </div>
 
-  <!-- หน้าต่างกล่องรีเควสต์ของที่อยากกิน -->
+  <!-- หน้าต่างลูกค้ายกเลิกออเดอร์ & กรอกช่องทางรับเงินคืน -->
+  <div id="customer-cancel-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-md max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h3 id="cust-cancel-title" class="font-bold text-base text-rose-700">❌ ยกเลิกออเดอร์ & ขอคืนเงิน</h3>
+          <p id="cust-cancel-order-info" class="text-xs text-slate-500 mt-0.5">-</p>
+        </div>
+        <button onclick="app.closeCustomerCancelModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+
+      <form onsubmit="app.submitCustomerCancelOrRefund(event)" class="space-y-3.5 text-sm">
+        <div id="cust-cancel-reason-wrap">
+          <label class="block text-xs font-medium text-slate-600 mb-1">เหตุผลที่ยกเลิก (ไม่บังคับ)</label>
+          <input id="cust-cancel-reason" type="text" maxlength="100" placeholder="เช่น สั่งผิดรายการ / เปลี่ยนใจ"
+            class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-rose-400">
+        </div>
+
+        <div id="cust-refund-fields-wrap" class="space-y-3 bg-slate-50 border rounded-2xl p-3.5">
+          <div>
+            <p class="text-xs font-bold text-slate-800">🏦 ช่องทางรับเงินคืน (โอนคืนเท่านั้น)</p>
+            <p class="text-[11px] text-slate-500">แนะนำ PromptPay เพื่อความรวดเร็วในการสแกนโอนคืนครับ</p>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1 bg-slate-200/70 p-1 rounded-xl text-xs">
+            <button id="refund-tab-pp" type="button" onclick="app.switchRefundMethod('promptpay')" class="py-2 rounded-lg bg-white text-slate-900 shadow-sm font-semibold">
+              📱 พร้อมเพย์ (PromptPay)
+            </button>
+            <button id="refund-tab-bank" type="button" onclick="app.switchRefundMethod('bank')" class="py-2 rounded-lg text-slate-500">
+              🏦 บัญชีธนาคาร
+            </button>
+          </div>
+
+          <div id="refund-pp-wrap">
+            <label class="block text-xs font-medium text-slate-600 mb-1">เบอร์พร้อมเพย์ (10 หลัก) หรือ เลขบัตร (13 หลัก) *</label>
+            <input id="cust-refund-pp-id" type="text" inputmode="numeric" placeholder="เช่น 0812345678"
+              class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+
+          <div id="refund-bank-wrap" class="hidden space-y-2.5">
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">ธนาคาร *</label>
+              <select id="cust-refund-bank" class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+                <option value="กสิกรไทย (KBANK)">กสิกรไทย (KBANK)</option>
+                <option value="ไทยพาณิชย์ (SCB)">ไทยพาณิชย์ (SCB)</option>
+                <option value="กรุงไทย (KTB)">กรุงไทย (KTB)</option>
+                <option value="กรุงเทพ (BBL)">กรุงเทพ (BBL)</option>
+                <option value="กรุงศรีฯ (BAY)">กรุงศรีฯ (BAY)</option>
+                <option value="ทหารไทยธนชาต (TTB)">ทหารไทยธนชาต (TTB)</option>
+                <option value="ออมสิน (GSB)">ออมสิน (GSB)</option>
+                <option value="ธ.ก.ส. (BAAC)">ธ.ก.ส. (BAAC)</option>
+                <option value="อื่นๆ">อื่นๆ</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-medium text-slate-600 mb-1">เลขที่บัญชีธนาคาร *</label>
+              <input id="cust-refund-acc-no" type="text" inputmode="numeric" placeholder="กรอกเลขบัญชี 10-12 หลัก"
+                class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อบัญชีผู้รับเงินคืน *</label>
+            <input id="cust-refund-acc-name" type="text" placeholder="เช่น ด.ช. / นาย / น.ส. ..."
+              class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+          </div>
+        </div>
+
+        <p id="cust-refund-zero-note" class="hidden text-xs text-slate-600 bg-slate-50 border rounded-xl p-3">
+          บิลนี้มียอดชำระ ฿0 จึงไม่ต้องโอนเงินคืน สามารถกดยืนยันยกเลิกได้เลยครับ
+        </p>
+
+        <button id="cust-cancel-submit-btn" type="submit" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold transition">
+          ยืนยันยกเลิก & ขอคืนเงิน
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- หน้าต่างกล่องรีเควสต์ของที่อยากกิน (รองรับแนบรูปตัวอย่าง) -->
   <div id="request-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b pb-3">
         <div>
           <h2 class="font-bold text-lg text-slate-900">💡 รีเควสต์ของที่อยากกิน / อยากใช้</h2>
-          <p class="text-xs text-slate-500">เสนอขนมหรือเครื่องเขียนที่อยากให้เอามาลงเพิ่ม และกดโหวตดันของที่ชอบได้เลย</p>
+          <p class="text-xs text-slate-500">เสนอขนมหรือเครื่องเขียนพร้อมแนบรูปตัวอย่าง และกดโหวตดันของที่ชอบได้เลย</p>
         </div>
         <button onclick="app.closeRequestModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
       </div>
@@ -378,9 +488,21 @@
       <form onsubmit="app.submitRequest(event)" class="bg-violet-50/70 border border-violet-200 rounded-2xl p-3.5 space-y-2.5 text-sm">
         <input id="req-item-name" required maxlength="60" placeholder="อยากให้เอารายการอะไรมาลง? เช่น เยลลี่ปีโป้, มาม่าเผ็ดเกาหลี..."
           class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-violet-400">
-        <div class="flex gap-2">
-          <input id="req-item-note" maxlength="80" placeholder="รายละเอียดเพิ่มเติม (เช่น รสชาติ / ยี่ห้อ)"
-            class="flex-1 min-w-0 px-3 py-2 rounded-xl border bg-white text-xs outline-none focus:ring-2 focus:ring-violet-400">
+        <input id="req-item-note" maxlength="80" placeholder="รายละเอียดเพิ่มเติม (เช่น รสชาติ / ยี่ห้อ / ราคาที่อยากได้)"
+          class="w-full px-3 py-2 rounded-xl border bg-white text-xs outline-none focus:ring-2 focus:ring-violet-400">
+        <div class="flex items-center justify-between gap-2 pt-0.5">
+          <div class="flex items-center gap-2 min-w-0">
+            <div id="req-img-preview" class="w-11 h-11 rounded-xl bg-white border border-violet-200 flex items-center justify-center overflow-hidden text-lg shrink-0">📷</div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <label for="req-img-input" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs font-medium cursor-pointer transition">
+                แนบรูป (ถ้ามี)
+              </label>
+              <button id="req-remove-img-btn" type="button" onclick="app.removeRequestImage()" class="hidden px-2 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-medium hover:bg-rose-100">
+                ลบรูป
+              </button>
+            </div>
+            <input id="req-img-input" type="file" accept="image/*" class="hidden" onchange="app.handleRequestImageSelect(event)">
+          </div>
           <button type="submit" class="shrink-0 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold transition">
             + ส่งรีเควสต์
           </button>
@@ -391,15 +513,16 @@
     </div>
   </div>
 
-  <!-- หน้าต่างชำระเงิน (Checkout Modal) -->
+  <!-- หน้าต่างชำระเงิน (Checkout Modal — รองรับทั้งโหมดปกติและโหมดสั่งด่วน) -->
   <div id="checkout-modal" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b pb-3">
-        <h2 class="font-bold text-lg">🛒 สรุปรายการ & ชำระเงิน</h2>
+        <h2 id="checkout-modal-title" class="font-bold text-lg">🛒 สรุปรายการ & ชำระเงิน</h2>
         <button onclick="app.closeCheckout()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
       </div>
 
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs space-y-1.5">
+      <!-- ข้อมูลผู้สั่ง (โหมดสมาชิกปกติ) -->
+      <div id="checkout-member-box" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="font-semibold text-slate-700">👤 ข้อมูลผู้สั่ง (ดึงจากสมาชิก)</span>
           <button type="button" onclick="app.editProfileFromCheckout()" class="text-orange-600 hover:underline font-medium">แก้ไขข้อมูล</button>
@@ -408,10 +531,27 @@
         <p class="text-amber-700 font-medium pt-1 border-t border-slate-200">📍 มารับของที่: <span id="checkout-pickup-text">ห้อง ม.5/1</span></p>
       </div>
 
+      <!-- ข้อมูลผู้สั่ง (โหมดสั่งด่วน: กรอกชื่อช่องเดียว + รับวันเร็วที่สุด) -->
+      <div id="checkout-express-box" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-bold text-amber-900">⚡ โหมดสั่งด่วน (ไม่สมัครสมาชิก)</span>
+          <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">ยกเลิกไม่ได้</span>
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">ชื่อผู้สั่ง *</label>
+          <input id="express-cust-name" type="text" maxlength="60" placeholder="เช่น บีม ม.5/1 (ใส่ชื่อเล่น + ห้องเพื่อง่ายต่อการรับของ)"
+            class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm outline-none focus:ring-2 focus:ring-orange-400">
+        </div>
+        <div class="pt-1 border-t border-amber-200 space-y-0.5 text-amber-900">
+          <p>📅 วันรับของ (เร็วที่สุด): <strong id="checkout-express-date-label" class="text-orange-700">-</strong></p>
+          <p>📍 จุดรับของ: <strong id="checkout-express-pickup-text">ห้อง ม.5/1</strong></p>
+        </div>
+      </div>
+
       <div id="checkout-items" class="space-y-2 text-sm"></div>
 
-      <!-- เลือกวันจัดส่ง (ภายใน 7 วัน) -->
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+      <!-- เลือกวันจัดส่ง (ซ่อนในโหมดสั่งด่วน) -->
+      <div id="checkout-calendar-section" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-bold text-slate-800">📅 เลือกวันที่ต้องการรับของ *</span>
           <span id="checkout-selected-date-label" class="text-xs font-bold text-orange-600">ยังไม่เลือก</span>
@@ -420,8 +560,8 @@
         <div id="checkout-calendar-box" class="bg-white rounded-xl border p-2.5"></div>
       </div>
 
-      <!-- โค้ดส่วนลด -->
-      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+      <!-- โค้ดส่วนลด (ซ่อนในโหมดสั่งด่วน) -->
+      <div id="checkout-coupon-section" class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
         <label class="block text-xs font-semibold text-slate-700">🎟️ โค้ดส่วนลด (ถ้ามี)</label>
         <div class="flex gap-2">
           <input id="coupon-input" type="text" placeholder="กรอกรหัสโค้ด เช่น OPEN5"
@@ -432,7 +572,7 @@
         <p id="coupon-status" class="hidden text-xs"></p>
       </div>
 
-      <!-- แลกแต้มสะสมเป็นส่วนลด -->
+      <!-- แลกแต้มสะสมเป็นส่วนลด (ซ่อนในโหมดสั่งด่วน) -->
       <div id="checkout-stamp-box" class="hidden bg-amber-50/70 border border-amber-200 rounded-2xl p-3">
         <label class="flex items-center justify-between gap-2 cursor-pointer text-xs">
           <div>
@@ -465,7 +605,7 @@
       </div>
 
       <form id="checkout-form" onsubmit="app.submitOrder(event)" class="space-y-3">
-        <div>
+        <div id="checkout-note-wrap">
           <label class="block text-xs font-medium text-slate-600 mb-1">หมายเหตุเพิ่มเติม (ถ้ามี)</label>
           <input id="cust-note" type="text" placeholder="เช่น แยกถุงให้หน่อย / ฝากเพื่อนมารับแทน" class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-orange-400 outline-none">
         </div>
@@ -496,6 +636,9 @@
       <div class="text-5xl">🎉</div>
       <h3 class="font-bold text-xl text-slate-900">สั่งซื้อเรียบร้อย!</h3>
       <p id="success-pickup-note" class="text-sm text-slate-600">มารับของตามวันที่เลือกที่ห้อง ม.5/1 ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"</p>
+      <div id="success-express-warning" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-3 text-xs text-amber-900 font-medium">
+        📸 กรุณาแคปหน้าจอรหัสออเดอร์นี้เก็บไว้เป็นหลักฐานรับของ (โหมดสั่งด่วนไม่มีหน้าประวัติออเดอร์และไม่สามารถยกเลิกได้)
+      </div>
       <div class="bg-slate-50 border rounded-2xl p-3 text-sm space-y-1">
         <p class="text-xs text-slate-500">รหัสออเดอร์</p>
         <p id="success-order-code" class="font-bold text-lg text-orange-600"></p>
@@ -518,6 +661,75 @@
         <input id="admin-password" type="password" required placeholder="รหัสผ่าน" class="w-full px-3 py-2.5 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-slate-400">
         <p id="login-error" class="hidden text-xs text-rose-600"></p>
         <button id="login-submit-btn" type="submit" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold">เข้าสู่ระบบ</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- หน้าต่างแอดมินเลือกรูปแบบการยกเลิกออเดอร์ -->
+  <div id="admin-cancel-choice-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h3 class="font-bold text-base text-rose-700">⚠️ ยกเลิกออเดอร์ & คืนสต็อก</h3>
+          <p id="adm-cancel-order-info" class="text-xs text-slate-500 mt-0.5">-</p>
+        </div>
+        <button onclick="app.closeAdminCancelChoiceModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+
+      <div class="space-y-2 text-sm">
+        <label class="block text-xs font-medium text-slate-600">เหตุผลที่ยกเลิก (ให้ลูกค้าเห็น)</label>
+        <input id="adm-cancel-reason" type="text" maxlength="100" placeholder="เช่น ของหมดกะทันหัน / สลิปไม่ถูกต้อง"
+          class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-rose-400">
+      </div>
+
+      <p id="adm-cancel-express-note" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-3">
+        ⚡ บิลนี้เป็น <strong>โหมดสั่งด่วน</strong> (ไม่มีบัญชีสมาชิก) หากต้องโอนเงินคืน กรุณาติดต่อลูกค้าโดยตรงนะครับ
+      </p>
+
+      <div class="space-y-2 pt-1">
+        <button id="adm-cancel-ask-refund-btn" type="button" onclick="app.executeAdminCancel(true)" class="w-full py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold transition">
+          💸 ยกเลิก + ส่งคำขอเลขบัญชีคืนเงินไปหาลูกค้า
+        </button>
+        <button type="button" onclick="app.executeAdminCancel(false)" class="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-medium transition">
+          ยกเลิกปกติ & คืนสต็อก (ไม่ต้องคืนเงิน เช่น สลิปปลอม)
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างแอดมินโอนเงินคืน & แนบสลิปคืนเงิน -->
+  <div id="admin-refund-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-md max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h3 class="font-bold text-base text-slate-900">💸 โอนเงินคืนให้ลูกค้า</h3>
+          <p id="adm-refund-order-info" class="text-xs text-slate-500 mt-0.5">-</p>
+        </div>
+        <button onclick="app.closeAdminRefundModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+
+      <p id="adm-refund-reason" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-2.5"></p>
+
+      <!-- กรณีลูกค้าเลือก PromptPay -> เจน QR ล็อกยอดโอนคืน -->
+      <div id="adm-refund-qr-wrap" class="bg-slate-50 border rounded-2xl p-4 text-center space-y-2">
+        <p class="text-xs font-semibold text-blue-800 bg-blue-100 inline-block px-3 py-1 rounded-full">สแกน QR โอนเงินคืน (ล็อกยอดอัตโนมัติ)</p>
+        <div id="adm-refund-qr" class="flex justify-center my-2 bg-white p-3 rounded-xl inline-block border"></div>
+        <p id="adm-refund-pp-info" class="text-xs text-slate-700"></p>
+      </div>
+
+      <!-- กรณีลูกค้าเลือกบัญชีธนาคาร -->
+      <div id="adm-refund-bank-box" class="hidden bg-slate-50 border rounded-2xl p-4"></div>
+
+      <form onsubmit="app.confirmAdminRefund(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 mb-1">แนบรูปสลิปโอนเงินคืน (ให้ลูกค้าตรวจสอบ) *</label>
+          <input id="adm-refund-slip-input" type="file" accept="image/*" required onchange="app.handleRefundSlipSelect(event)"
+            class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100">
+          <img id="adm-refund-slip-preview" class="hidden mt-2 max-h-48 mx-auto rounded-xl border object-contain" />
+        </div>
+        <button id="adm-refund-confirm-btn" type="submit" class="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+          ✅ ยืนยันโอนคืน & แนบสลิปให้ลูกค้า
+        </button>
       </form>
     </div>
   </div>
@@ -618,7 +830,10 @@
         <!-- แท็บ 10 เมนู -->
         <div class="grid grid-cols-5 gap-1.5 text-[10px] sm:text-xs font-medium">
           <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 px-1 rounded-xl bg-orange-500 text-white">📋 จัดของ</button>
-          <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📦 ออเดอร์</button>
+          <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600 relative">
+            📦 ออเดอร์
+            <span id="tab-orders-refund-badge" class="hidden absolute -top-1.5 -right-1 bg-rose-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full shadow">0</span>
+          </button>
           <button onclick="app.switchAdminTab('completed')" id="tab-btn-completed" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">✅ สำเร็จ</button>
           <button onclick="app.switchAdminTab('trash')" id="tab-btn-trash" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🗑️ ถังขยะ</button>
           <button onclick="app.switchAdminTab('stock')" id="tab-btn-stock" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🏷️ สต็อก</button>
@@ -633,12 +848,19 @@
         <!-- Tab 1: ใบจัดของ -->
         <div id="admin-tab-picking" class="space-y-3"></div>
 
-        <!-- Tab 2: ออเดอร์แยกตามวันจัดส่ง -->
+        <!-- Tab 2: ออเดอร์แยกตามวันจัดส่ง & คืนเงิน -->
         <div id="admin-tab-orders" class="hidden space-y-3">
+          <div id="admin-refund-alert-bar" class="hidden p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span id="admin-refund-alert-text" class="font-semibold">💸 มีรายการรอคืนเงิน</span>
+            <button type="button" onclick="app.setOrderFilter('refund_pending')" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold shrink-0">
+              ดูรายการรอคืนเงิน
+            </button>
+          </div>
+
           <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 class="font-bold text-sm text-slate-900">📦 จัดการออเดอร์ & ตรวจสลิป</h3>
+                <h3 class="font-bold text-sm text-slate-900">📦 จัดการออเดอร์, ตรวจสลิป & คืนเงิน</h3>
                 <p id="admin-orders-summary" class="text-xs text-slate-500">กำลังโหลด...</p>
               </div>
               <input id="admin-orders-search" type="text" placeholder="🔍 ค้นหาชื่อเล่น / ORD- / ห้อง..." oninput="app.renderAdminOrders()"
@@ -728,11 +950,12 @@
               <textarea id="prod-desc" rows="2" placeholder="รายละเอียดสินค้า / รายการของในเซตคอมโบ หรือคำใบ้ถุงสุ่ม (ถ้ามี)" class="col-span-full px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400"></textarea>
 
               <div class="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 flex items-center gap-3">
-                <div id="prod-img-preview" class="w-16 h-16 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
+                <div id="prod-img-preview" class="w-20 h-20 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
                 <div class="min-w-0 flex-1 space-y-1">
-                  <p class="text-xs font-medium text-slate-700">รูปสินค้าจริง (ถ่ายหรือเลือกจากเครื่องได้เลย)</p>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <label for="prod-img-input" class="inline-block px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer transition">เลือกรูปสินค้า</label>
+                  <p class="text-xs font-medium text-slate-700">รูปสินค้าจริง (จัดกรอบสี่เหลี่ยม 1:1 ไม่หลุดกรอบ)</p>
+                  <p class="text-[11px] text-slate-400">เลือกรูปแล้วลากจัดตำแหน่ง/ซูมให้พอดีกรอบได้เลย</p>
+                  <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                    <label for="prod-img-input" class="inline-block px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium cursor-pointer transition">เลือกรูป & จัดกรอบ</label>
                     <button id="prod-remove-img-btn" type="button" onclick="app.removeProductImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-medium hover:bg-rose-100">ลบรูป</button>
                   </div>
                   <input id="prod-img-input" type="file" accept="image/*" class="hidden" onchange="app.handleProductImageSelect(event)">
@@ -776,7 +999,7 @@
         <div id="admin-tab-requests" class="hidden space-y-3">
           <div class="bg-white p-4 rounded-2xl border">
             <h3 class="font-bold text-sm">💡 รายการของที่เพื่อนรีเควสต์ (เรียงตามคะแนนโหวต)</h3>
-            <p class="text-xs text-slate-500 mt-0.5">กดเปลี่ยนสถานะเพื่ออัปเดตให้เพื่อนเห็นหน้าร้าน หรือลบรายการที่เสร็จแล้ว</p>
+            <p class="text-xs text-slate-500 mt-0.5">กดที่รูปตัวอย่างเพื่อขยายดู และกดเปลี่ยนสถานะเพื่ออัปเดตให้เพื่อนเห็นหน้าร้าน</p>
           </div>
           <div id="admin-requests-list" class="space-y-2.5"></div>
         </div>
@@ -891,8 +1114,8 @@
 
             <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
               <div>
-                <p class="font-bold text-indigo-900">🔔 แจ้งเตือนออเดอร์ใหม่เข้า Discord</p>
-                <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันทีที่มีคนสั่ง</p>
+                <p class="font-bold text-indigo-900">🔔 แจ้งเตือนออเดอร์ใหม่ & คืนเงินเข้า Discord</p>
+                <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันทีที่มีคนสั่งหรือขอยกเลิก</p>
               </div>
               <div class="flex flex-col sm:flex-row gap-2">
                 <input id="set-discord-webhook" type="url" placeholder="https://discord.com/api/webhooks/..." class="flex-1 px-3 py-2 rounded-xl border bg-white text-xs">
@@ -947,8 +1170,66 @@
     </div>
   </div>
 
-  <!-- Modal ดูรูปสลิปขยายใหญ่ -->
-  <div id="slip-modal" class="hidden fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
+  <!-- Modal จัดกรอบรูปภาพ (กรอบสี่เหลี่ยม 1:1 สำหรับสินค้า/รีเควสต์ และกรอบวงกลมสำหรับโปรไฟล์) -->
+  <div id="image-cropper-modal" class="hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <h3 id="cropper-title" class="font-bold text-base text-slate-900">✂️ จัดกรอบรูปภาพ</h3>
+          <p id="cropper-subtitle" class="text-[11px] text-slate-500 mt-0.5">ลากรูปเพื่อจัดตำแหน่ง และเลื่อนแถบด้านล่างเพื่อซูม</p>
+        </div>
+        <button type="button" onclick="app.cancelCropper()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+
+      <!-- พื้นที่พรีวิว 280x280 -->
+      <div id="cropper-stage" class="w-[280px] h-[280px] mx-auto relative overflow-hidden rounded-2xl bg-slate-100 border-2 border-slate-200 touch-none select-none cursor-grab active:cursor-grabbing">
+        <canvas id="cropper-canvas" class="w-full h-full block"></canvas>
+
+        <!-- หน้ากากกรอบสี่เหลี่ยม (พร้อมเส้นตาราง 3x3) -->
+        <div id="cropper-mask-square" class="pointer-events-none absolute inset-0 border-2 border-orange-500/80 rounded-2xl">
+          <div class="absolute inset-y-0 left-1/3 border-l border-white/60 shadow-sm"></div>
+          <div class="absolute inset-y-0 left-2/3 border-l border-white/60 shadow-sm"></div>
+          <div class="absolute inset-x-0 top-1/3 border-t border-white/60 shadow-sm"></div>
+          <div class="absolute inset-x-0 top-2/3 border-t border-white/60 shadow-sm"></div>
+        </div>
+
+        <!-- หน้ากากกรอบวงกลม (บังมุมนอกวงกลมให้มืดลง เห็นตัวอย่างวงกลมจริง) -->
+        <div id="cropper-mask-circle" class="hidden pointer-events-none absolute inset-0">
+          <div class="w-full h-full rounded-full border-2 border-white shadow-[0_0_0_9999px_rgba(15,23,42,0.58)]"></div>
+        </div>
+      </div>
+
+      <!-- แถบซูม + ปุ่มลัด -->
+      <div class="space-y-2.5">
+        <div class="flex items-center gap-2.5 text-xs">
+          <span class="text-slate-500 shrink-0">🔍 ซูม</span>
+          <input id="cropper-zoom-slider" type="range" min="0" max="100" value="30" oninput="app.setCropperZoom(this.value)"
+            class="flex-1 accent-orange-500 cursor-pointer">
+          <span id="cropper-zoom-pct" class="w-10 text-right font-semibold text-slate-700 shrink-0">100%</span>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-xs">
+          <button type="button" onclick="app.cropperPreset('fit')" class="py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+            ⬜ พอดีกรอบ (เห็นครบ)
+          </button>
+          <button type="button" onclick="app.cropperPreset('fill')" class="py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium transition">
+            🔲 เต็มกรอบ
+          </button>
+        </div>
+      </div>
+
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="app.cancelCropper()" class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium transition">
+          ยกเลิก
+        </button>
+        <button type="button" onclick="app.confirmCropper()" class="flex-1 py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold transition">
+          ✅ ใช้รูปนี้
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal ดูรูปขยายใหญ่ (ใช้ร่วมกันทั้งสลิปโอนจ่าย, สลิปโอนคืน และรูปของรีเควสต์) -->
+  <div id="slip-modal" class="hidden fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
     <img id="slip-modal-img" class="max-h-[90vh] max-w-full rounded-2xl shadow-2xl" />
   </div>
 
