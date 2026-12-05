@@ -217,17 +217,21 @@ export function renderProductThumb(p) {
   return escapeHtml(p.icon || '📦');
 }
 
+export function roundMoney(val) {
+  return Math.round((Number(val) || 0) * 100) / 100;
+}
+
 export function calculateCouponDiscount(coupon, subtotal) {
   if (!coupon || subtotal <= 0) return 0;
   const val = Number(coupon.value || 0);
-  const raw = coupon.type === 'percent' ? Math.round((subtotal * val) / 100) : val;
-  return Math.min(subtotal, Math.max(0, raw));
+  const raw = coupon.type === 'percent' ? roundMoney((subtotal * val) / 100) : roundMoney(val);
+  return roundMoney(Math.min(subtotal, Math.max(0, raw)));
 }
 
 export function calculateEarnedStamps(amount) {
   if (state.settings.stampEnabled === false) return 0;
-  const bahtPer = Math.max(1, Number(state.settings.stampBahtPerPoint || 20));
-  return Math.floor(Math.max(0, Number(amount || 0)) / bahtPer);
+  const bahtPer = Math.max(0.01, roundMoney(state.settings.stampBahtPerPoint || 20));
+  return Math.floor((Math.max(0, Number(amount || 0)) + 1e-9) / bahtPer);
 }
 
 export function getDeliveryCountMap() {
@@ -406,14 +410,14 @@ export function updateCartBar() {
     if (!p || qty <= 0) { delete state.cart[id]; continue; }
     if (qty > p.stock) state.cart[id] = p.stock;
     totalQty += state.cart[id];
-    totalPrice += state.cart[id] * p.price;
+    totalPrice = roundMoney(totalPrice + state.cart[id] * p.price);
   }
   const bar = document.getElementById('cart-bar');
   const avail = getShopAvailability();
   if (totalQty > 0 && avail.canOrder && !document.getElementById('storefront-view').classList.contains('hidden')) {
     bar.classList.remove('hidden');
     document.getElementById('cart-count-badge').textContent = totalQty;
-    document.getElementById('cart-total-text').textContent = `฿${totalPrice.toLocaleString()}`;
+    document.getElementById('cart-total-text').textContent = `฿${roundMoney(totalPrice).toLocaleString()}`;
   } else {
     bar.classList.add('hidden');
   }

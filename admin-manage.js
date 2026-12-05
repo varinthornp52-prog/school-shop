@@ -14,6 +14,7 @@ import {
 import {
   state,
   reqStatusMap,
+  roundMoney,
   getOrderDateKey,
   dateKeyDiffDays,
   renderAvatarContent,
@@ -52,9 +53,9 @@ export function applySettingsToUI() {
   document.getElementById('set-is-open').checked = !!s.isOpen;
 
   document.getElementById('set-stamp-enabled').checked = stampEnabled;
-  document.getElementById('set-stamp-baht').value = Math.max(1, Number(s.stampBahtPerPoint || 20));
+  document.getElementById('set-stamp-baht').value = Math.max(0.01, roundMoney(s.stampBahtPerPoint || 20));
   document.getElementById('set-stamp-target').value = Math.max(1, Number(s.stampRedeemTarget || 10));
-  document.getElementById('set-stamp-discount').value = Math.max(1, Number(s.stampRedeemDiscount || 15));
+  document.getElementById('set-stamp-discount').value = Math.max(0.01, roundMoney(s.stampRedeemDiscount || 15));
 
   document.getElementById('set-auto-cutoff').checked = !!s.autoCutoffEnabled;
   document.getElementById('set-open-time').value = s.openTime || '06:00';
@@ -147,7 +148,7 @@ export function renderAdminDashboard() {
 
   const verifiedOrders = nonTrashed.filter(o => o.status === 'confirmed' || o.status === 'delivered');
   const pendingOrders = nonTrashed.filter(o => o.status === 'pending');
-  const pendingSum = pendingOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+  const pendingSum = roundMoney(pendingOrders.reduce((s, o) => s + Number(o.total || 0), 0));
 
   const filtered = verifiedOrders.filter(o => {
     if (period === 'all') return true;
@@ -169,8 +170,8 @@ export function renderAdminDashboard() {
   const productStats = {};
 
   filtered.forEach(o => {
-    revenue += Number(o.total || 0);
-    totalDiscount += Number(o.discount || 0) + Number(o.stampDiscount || 0);
+    revenue = roundMoney(revenue + Number(o.total || 0));
+    totalDiscount = roundMoney(totalDiscount + Number(o.discount || 0) + Number(o.stampDiscount || 0));
     (o.items || []).forEach(it => {
       const qty = Number(it.qty || 0);
       const pid = it.productId || nameToId[it.name];
@@ -179,15 +180,15 @@ export function renderAdminDashboard() {
       if (!hasCost) missingCostCount++;
 
       totalItemsSold += qty;
-      totalCost += unitCost * qty;
+      totalCost = roundMoney(totalCost + unitCost * qty);
 
       if (!productStats[it.name]) productStats[it.name] = { name: it.name, qty: 0, revenue: 0 };
       productStats[it.name].qty += qty;
-      productStats[it.name].revenue += Number(it.price || 0) * qty;
+      productStats[it.name].revenue = roundMoney(productStats[it.name].revenue + Number(it.price || 0) * qty);
     });
   });
 
-  const profit = revenue - totalCost;
+  const profit = roundMoney(revenue - totalCost);
   const marginPct = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : '0.0';
   const topProducts = Object.values(productStats).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const maxTopQty = topProducts[0]?.qty || 1;
@@ -198,7 +199,7 @@ export function renderAdminDashboard() {
     d.setUTCDate(d.getUTCDate() - i);
     const dk = d.toISOString().slice(0, 10);
     const dayOrders = verifiedOrders.filter(o => getOrderDateKey(o) === dk);
-    const dayRev = dayOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const dayRev = roundMoney(dayOrders.reduce((s, o) => s + Number(o.total || 0), 0));
     last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, rev: dayRev });
   }
   const maxDayRev = Math.max(1, ...last7.map(x => x.rev));
@@ -235,12 +236,12 @@ export function renderAdminDashboard() {
       </div>
       <div class="bg-white p-4 rounded-2xl border">
         <p class="text-xs text-slate-500">ต้นทุนรวม</p>
-        <p class="text-xl sm:text-2xl font-bold text-slate-700 mt-0.5">฿${Number(totalCost.toFixed(2)).toLocaleString()}</p>
+        <p class="text-xl sm:text-2xl font-bold text-slate-700 mt-0.5">฿${totalCost.toLocaleString()}</p>
         <p class="text-[11px] text-slate-400 mt-0.5">เฉพาะบิลที่ยืนยันแล้ว</p>
       </div>
       <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/30">
         <p class="text-xs text-emerald-700 font-medium">กำไรสุทธิ</p>
-        <p class="text-xl sm:text-2xl font-bold ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-0.5">฿${Number(profit.toFixed(2)).toLocaleString()}</p>
+        <p class="text-xl sm:text-2xl font-bold ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-0.5">฿${profit.toLocaleString()}</p>
         <p class="text-[11px] text-emerald-700 mt-0.5">อัตรากำไร ${marginPct}%</p>
       </div>
       <div class="bg-white p-4 rounded-2xl border">
@@ -327,7 +328,7 @@ export function renderAdminStock() {
   box.innerHTML = state.products.map(p => {
     const cost = state.productCosts[p.id];
     const hasCost = cost !== undefined && cost !== '';
-    const unitProfit = hasCost ? (Number(p.price) - Number(cost)) : null;
+    const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
     return `
       <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
         <div class="flex items-center gap-3 min-w-0">
@@ -342,7 +343,7 @@ export function renderAdminStock() {
             ${p.description ? `<p class="text-[11px] text-slate-400 truncate">${escapeHtml(p.description)}</p>` : ''}
             <p class="text-xs text-slate-500 mt-0.5">
               ${escapeHtml(p.category)} · ขาย ฿${p.price}
-              ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${Number(unitProfit.toFixed(2))})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
+              ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
               · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong>
             </p>
           </div>
@@ -499,7 +500,7 @@ export const adminManageActions = {
     state.editingMemberEmail = m.email || '';
 
     const memberOrders = state.orders.filter(o => !o.isTrashed && o.userId === uid && (o.status === 'confirmed' || o.status === 'delivered'));
-    const totalSpent = memberOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const totalSpent = roundMoney(memberOrders.reduce((s, o) => s + Number(o.total || 0), 0));
 
     document.getElementById('adm-mem-uid').value = m.id;
     document.getElementById('adm-mem-avatar').innerHTML = renderAvatarContent(m.photoData, '👤');
@@ -584,7 +585,7 @@ export const adminManageActions = {
     const code = document.getElementById('cp-code').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (!code) return alert('กรุณาตั้งรหัสโค้ดเป็นภาษาอังกฤษหรือตัวเลขครับ');
     const type = document.getElementById('cp-type').value;
-    const value = Number(document.getElementById('cp-value').value);
+    const value = roundMoney(document.getElementById('cp-value').value);
     if (type === 'percent' && value > 100) return alert('ส่วนลดเปอร์เซ็นต์ต้องไม่เกิน 100% ครับ');
 
     try {
@@ -592,7 +593,7 @@ export const adminManageActions = {
         code,
         type,
         value,
-        minSpend: Math.max(0, Number(document.getElementById('cp-min').value || 0)),
+        minSpend: Math.max(0, roundMoney(document.getElementById('cp-min').value || 0)),
         maxUses: Math.max(0, Number(document.getElementById('cp-max').value || 0)),
         usedCount: 0,
         active: true,
@@ -709,7 +710,7 @@ export const adminManageActions = {
       name: document.getElementById('prod-name').value.trim(),
       category: document.getElementById('prod-category').value,
       badge: document.getElementById('prod-badge').value,
-      price: Number(document.getElementById('prod-price').value),
+      price: roundMoney(document.getElementById('prod-price').value),
       stock: Number(document.getElementById('prod-stock').value),
       icon: document.getElementById('prod-icon').value.trim() || '📦',
       description: document.getElementById('prod-desc').value.trim()
@@ -726,7 +727,7 @@ export const adminManageActions = {
         prodId = ref.id;
       }
       if (costRaw !== '') {
-        await setDoc(doc(db, 'settings', 'costs'), { [prodId]: Number(costRaw) }, { merge: true });
+        await setDoc(doc(db, 'settings', 'costs'), { [prodId]: roundMoney(costRaw) }, { merge: true });
       }
       this.resetProductForm();
     } catch (err) {
@@ -852,9 +853,9 @@ export const adminManageActions = {
         cutoffNote: document.getElementById('set-cutoff-note').value.trim(),
         isOpen: document.getElementById('set-is-open').checked,
         stampEnabled: document.getElementById('set-stamp-enabled').checked,
-        stampBahtPerPoint: Math.max(1, Number(document.getElementById('set-stamp-baht').value || 20)),
+        stampBahtPerPoint: Math.max(0.01, roundMoney(document.getElementById('set-stamp-baht').value || 20)),
         stampRedeemTarget: Math.max(1, Number(document.getElementById('set-stamp-target').value || 10)),
-        stampRedeemDiscount: Math.max(1, Number(document.getElementById('set-stamp-discount').value || 15)),
+        stampRedeemDiscount: Math.max(0.01, roundMoney(document.getElementById('set-stamp-discount').value || 15)),
         autoCutoffEnabled: document.getElementById('set-auto-cutoff').checked,
         openTime: document.getElementById('set-open-time').value || '06:00',
         cutoffTime: document.getElementById('set-cutoff-time').value || '21:00',

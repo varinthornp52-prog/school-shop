@@ -18,6 +18,7 @@ import {
   state,
   reqStatusMap,
   renderProductMedia,
+  roundMoney,
   calculateCouponDiscount,
   calculateEarnedStamps,
   getShopAvailability,
@@ -144,10 +145,11 @@ function refreshCheckoutSummary() {
   for (const [id, qty] of Object.entries(state.cart)) {
     const p = state.products.find(x => x.id === id);
     if (!p || qty <= 0) continue;
-    subtotal += p.price * qty;
+    const lineTotal = roundMoney(p.price * qty);
+    subtotal = roundMoney(subtotal + lineTotal);
     rows.push(`<div class="flex justify-between py-1 border-b border-slate-100">
       <span>${escapeHtml(p.name)} <span class="text-slate-400">x ${qty}</span></span>
-      <span class="font-medium">฿${(p.price * qty).toLocaleString()}</span>
+      <span class="font-medium">฿${lineTotal.toLocaleString()}</span>
     </div>`);
   }
   itemsEl.innerHTML = rows.join('');
@@ -162,12 +164,12 @@ function refreshCheckoutSummary() {
     if (subtotal < minSpend) state.appliedCoupon = null;
     else couponDiscount = calculateCouponDiscount(state.appliedCoupon, subtotal);
   }
-  const afterCoupon = Math.max(0, subtotal - couponDiscount);
+  const afterCoupon = roundMoney(Math.max(0, subtotal - couponDiscount));
 
   // 2. ตรวจสอบสิทธิ์แลกแต้มสะสม (ปิดในโหมดสั่งด่วน)
   const stampEnabled = !isExp && state.settings.stampEnabled !== false;
   const target = Math.max(1, Number(state.settings.stampRedeemTarget || 10));
-  const reward = Math.max(1, Number(state.settings.stampRedeemDiscount || 15));
+  const reward = Math.max(0.01, roundMoney(state.settings.stampRedeemDiscount || 15));
   const userStamps = Math.max(0, Number(state.userProfile?.stamps || 0));
   const canRedeem = stampEnabled && userStamps >= target && afterCoupon > 0;
 
@@ -186,8 +188,8 @@ function refreshCheckoutSummary() {
     }
   }
 
-  const stampDiscount = (canRedeem && state.useStampDiscount) ? Math.min(afterCoupon, reward) : 0;
-  const finalTotal = Math.max(0, afterCoupon - stampDiscount);
+  const stampDiscount = (canRedeem && state.useStampDiscount) ? roundMoney(Math.min(afterCoupon, reward)) : 0;
+  const finalTotal = roundMoney(Math.max(0, afterCoupon - stampDiscount));
 
   // แสดงแถวสรุปยอด
   const hasAnyDiscount = couponDiscount > 0 || stampDiscount > 0;
@@ -573,7 +575,7 @@ export const storeActions = {
     let subtotal = 0;
     for (const [id, qty] of Object.entries(state.cart)) {
       const p = state.products.find(x => x.id === id);
-      if (p && qty > 0) subtotal += p.price * qty;
+      if (p && qty > 0) subtotal = roundMoney(subtotal + p.price * qty);
     }
 
     try {
@@ -695,7 +697,7 @@ export const storeActions = {
       const couponId = isExp ? null : (state.appliedCoupon?.id || null);
       const wantRedeemStamps = !isExp && !!state.useStampDiscount && state.settings.stampEnabled !== false;
       const stampTarget = Math.max(1, Number(state.settings.stampRedeemTarget || 10));
-      const stampReward = Math.max(1, Number(state.settings.stampRedeemDiscount || 15));
+      const stampReward = Math.max(0.01, roundMoney(state.settings.stampRedeemDiscount || 15));
 
       let finalSubtotal = 0;
       let finalDiscount = 0;
@@ -758,7 +760,7 @@ export const storeActions = {
         // --- คำนวณยอดสุทธิ ---
         const orderItems = [];
         for (const s of snaps) {
-          finalSubtotal += s.data.price * s.qty;
+          finalSubtotal = roundMoney(finalSubtotal + s.data.price * s.qty);
           orderItems.push({ productId: s.id, name: s.data.name, price: s.data.price, qty: s.qty });
         }
         if (couponData) {
@@ -768,12 +770,12 @@ export const storeActions = {
           finalDiscount = calculateCouponDiscount(couponData, finalSubtotal);
         }
 
-        const afterCoupon = Math.max(0, finalSubtotal - finalDiscount);
+        const afterCoupon = roundMoney(Math.max(0, finalSubtotal - finalDiscount));
         if (wantRedeemStamps && afterCoupon > 0) {
-          finalStampDiscount = Math.min(afterCoupon, stampReward);
+          finalStampDiscount = roundMoney(Math.min(afterCoupon, stampReward));
           finalStampsUsed = stampTarget;
         }
-        finalTotal = Math.max(0, afterCoupon - finalStampDiscount);
+        finalTotal = roundMoney(Math.max(0, afterCoupon - finalStampDiscount));
         if (finalTotal > 0 && !state.slipBase64) throw new Error('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
         savedOrderItems = orderItems;
 
@@ -851,7 +853,7 @@ export const storeActions = {
       this.renderProducts();
       updateCartBar();
 
-      const totalSaved = finalDiscount + finalStampDiscount;
+      const totalSaved = roundMoney(finalDiscount + finalStampDiscount);
       document.getElementById('success-express-warning')?.classList.toggle('hidden', !isExp);
       document.getElementById('success-pickup-note').textContent = isExp
         ? `มารับของวัน ${formatThaiDate(chosenDeliveryDate)} ที่ ${pickupVal} ได้เลยครับ`
