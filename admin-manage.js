@@ -14,6 +14,7 @@ import {
 import {
   state,
   reqStatusMap,
+  getProductCapacity,
   roundMoney,
   getOrderDateKey,
   dateKeyDiffDays,
@@ -26,12 +27,33 @@ import {
 } from "./state.js";
 import { renderAdminTrash } from "./admin-orders.js";
 import { renderStampWidgets, syncMonthlyLeaderboard } from "./engagement.js";
+import { updateMemberHeaderUI } from "./member.js";
 import { openImageCropper } from "./cropper.js";
+import { applyShopTheme } from "./themes.js";
+import { isFlashSaleActive, parseBulkTiers, formatBulkTiers } from "./growth.js";
 
-// ---------- แสดงผลตั้งค่าร้าน, หมวดหมู่, รีเควสต์, กำไร, คูปอง และสต็อก ----------
+function toDatetimeLocalValue(ms) {
+  if (!ms || Number(ms) <= 0) return '';
+  const d = new Date(Number(ms));
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function populateFreeGiftProductSelect() {
+  const sel = document.getElementById('set-freegift-product');
+  if (!sel) return;
+  const current = state.settings.freeGiftProductId || '';
+  sel.innerHTML = '<option value="">-- ยังไม่เลือกสินค้าของแถม --</option>' +
+    state.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (฿${p.price} · เหลือ ${p.stock})</option>`).join('');
+  sel.value = current;
+}
+
+// ---------- แสดงผลตั้งค่าร้าน, ธีม, โปรโมชัน, ความจุ, หมวดหมู่, รีเควสต์, กำไร, คูปอง และสต็อก ----------
 export function applySettingsToUI() {
   const s = state.settings;
   const stampEnabled = s.stampEnabled !== false;
+  const themeId = s.theme || 'default';
 
   document.title = s.shopName;
   document.getElementById('header-shop-name').textContent = s.shopName;
@@ -44,6 +66,14 @@ export function applySettingsToUI() {
   const stampCardEl = document.getElementById('store-stamp-card');
   if (stampCardEl) stampCardEl.classList.toggle('hidden', !stampEnabled);
 
+  const budgetBtn = document.getElementById('budget-open-btn');
+  if (budgetBtn) budgetBtn.classList.toggle('hidden', s.budgetRandomizerEnabled === false);
+
+  const themeSelect = document.getElementById('set-shop-theme');
+  if (themeSelect) themeSelect.value = themeId;
+  applyShopTheme(themeId);
+  updateMemberHeaderUI();
+
   document.getElementById('set-shop-name').value = s.shopName || '';
   document.getElementById('set-pickup-location').value = s.pickupLocation || '';
   document.getElementById('set-invite-code').value = s.inviteCode || '';
@@ -51,6 +81,37 @@ export function applySettingsToUI() {
   document.getElementById('set-promptpay-name').value = s.promptpayName || '';
   document.getElementById('set-cutoff-note').value = s.cutoffNote || '';
   document.getElementById('set-is-open').checked = !!s.isOpen;
+
+  const budgetChk = document.getElementById('set-budget-enabled');
+  if (budgetChk) budgetChk.checked = s.budgetRandomizerEnabled !== false;
+
+  // โปรโมชันดันยอดขาย, ของแถมเข้ากระเป๋า & ชวนเพื่อน
+  const mbChk = document.getElementById('set-multibuy-enabled');
+  if (mbChk) mbChk.checked = !!s.multiBuyEnabled;
+  const mbQty = document.getElementById('set-multibuy-qty');
+  if (mbQty) mbQty.value = Math.max(2, Number(s.multiBuyMinQty || 3));
+  const mbDisc = document.getElementById('set-multibuy-discount');
+  if (mbDisc) mbDisc.value = Math.max(0.01, roundMoney(s.multiBuyDiscount || 2));
+  const mbMinItem = document.getElementById('set-multibuy-min-item');
+  if (mbMinItem) mbMinItem.value = Math.max(0, roundMoney(s.multiBuyMinItemPrice || 0));
+  const mbMinSpend = document.getElementById('set-multibuy-min-spend');
+  if (mbMinSpend) mbMinSpend.value = Math.max(0, roundMoney(s.multiBuyMinSpend || 0));
+
+  const fgChk = document.getElementById('set-freegift-enabled');
+  if (fgChk) fgChk.checked = !!s.freeGiftEnabled;
+  const fgMin = document.getElementById('set-freegift-min');
+  if (fgMin) fgMin.value = Math.max(1, roundMoney(s.freeGiftMinSpend || 30));
+  populateFreeGiftProductSelect();
+
+  const addonMax = document.getElementById('set-addon-max');
+  if (addonMax) addonMax.value = Math.max(0, roundMoney(s.addonMaxPrice ?? 10));
+
+  const refChk = document.getElementById('set-referral-enabled');
+  if (refChk) refChk.checked = s.referralEnabled !== false;
+  const refBonus = document.getElementById('set-referral-bonus');
+  if (refBonus) refBonus.value = Math.max(1, Number(s.referralBonusStamps || 2));
+  const refMax = document.getElementById('set-referral-max');
+  if (refMax) refMax.value = Math.max(1, Number(s.referralMaxPerUser || 5));
 
   document.getElementById('set-stamp-enabled').checked = stampEnabled;
   document.getElementById('set-stamp-baht').value = Math.max(0.01, roundMoney(s.stampBahtPerPoint || 20));
@@ -61,7 +122,8 @@ export function applySettingsToUI() {
   document.getElementById('set-open-time').value = s.openTime || '06:00';
   document.getElementById('set-cutoff-time').value = s.cutoffTime || '21:00';
   document.getElementById('set-daily-order-cap').value = Number(s.dailyOrderCap || 0);
-  document.getElementById('set-daily-item-cap').value = Number(s.dailyItemCap || 0);
+  const capEl = document.getElementById('set-daily-capacity-cap');
+  if (capEl) capEl.value = Number(s.dailyCapacityCap ?? 250);
 
   updateLiveAvailabilityUI(true);
   renderAllCalendars();
@@ -171,7 +233,7 @@ export function renderAdminDashboard() {
 
   filtered.forEach(o => {
     revenue = roundMoney(revenue + Number(o.total || 0));
-    totalDiscount = roundMoney(totalDiscount + Number(o.discount || 0) + Number(o.stampDiscount || 0));
+    totalDiscount = roundMoney(totalDiscount + Number(o.itemBulkDiscount || 0) + Number(o.multiBuyDiscount || 0) + Number(o.discount || 0) + Number(o.stampDiscount || 0));
     (o.items || []).forEach(it => {
       const qty = Number(it.qty || 0);
       const pid = it.productId || nameToId[it.name];
@@ -247,7 +309,7 @@ export function renderAdminDashboard() {
       <div class="bg-white p-4 rounded-2xl border">
         <p class="text-xs text-slate-500">ส่วนลดที่ใช้ไป</p>
         <p class="text-xl sm:text-2xl font-bold text-violet-600 mt-0.5">฿${totalDiscount.toLocaleString()}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">จากโค้ดส่วนลด & แลกแต้ม</p>
+        <p class="text-[11px] text-slate-400 mt-0.5">ลดหลายชิ้น / ซื้อเหมา / โค้ด</p>
       </div>
     </div>
 
@@ -319,6 +381,7 @@ export function renderAdminCoupons() {
 }
 
 export function renderAdminStock() {
+  populateFreeGiftProductSelect();
   const box = document.getElementById('admin-stock-list');
   if (!box) return;
   if (!state.products.length) {
@@ -329,6 +392,16 @@ export function renderAdminStock() {
     const cost = state.productCosts[p.id];
     const hasCost = cost !== undefined && cost !== '';
     const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
+    const cap = getProductCapacity(p);
+    const bulkText = formatBulkTiers(p.bulkTiers);
+    const flashBadge = isFlashSaleActive(p)
+      ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">⚡ Flash ฿${roundMoney(p.flashSalePrice)}</span>`
+      : '';
+    const posBadge = p.displayMode === 'pin'
+      ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">📌 อันดับ ${Number(p.pinOrder || 1)}</span>`
+      : (p.displayMode === 'top'
+          ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700">⭐ โซนต้นๆ</span>`
+          : '');
     return `
       <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
         <div class="flex items-center gap-3 min-w-0">
@@ -338,14 +411,17 @@ export function renderAdminStock() {
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
+              ${flashBadge}
+              ${posBadge}
               ${p.badge ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>` : ''}
             </div>
-            ${p.description ? `<p class="text-[11px] text-slate-400 truncate">${escapeHtml(p.description)}</p>` : ''}
             <p class="text-xs text-slate-500 mt-0.5">
               ${escapeHtml(p.category)} · ขาย ฿${p.price}
               ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
+              · 📦 ${cap} หน่วย
               · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong>
             </p>
+            ${bulkText ? `<p class="text-[11px] text-indigo-600 mt-0.5">🏷️ ลดเป็นช่วง: ${escapeHtml(bulkText)}</p>` : ''}
           </div>
         </div>
         <div class="flex items-center gap-1 shrink-0">
@@ -359,9 +435,8 @@ export function renderAdminStock() {
   }).join('');
 }
 
-// ---------- คำสั่งจัดการระบบหลังบ้าน (จะถูกรวมเข้า window.app ใน app.js) ----------
+// ---------- คำสั่งจัดการระบบหลังบ้าน ----------
 export const adminManageActions = {
-  // ล็อกอินแอดมิน & สลับหน้าจอ/แท็บ
   openAdmin() {
     if (state.isAdmin) {
       document.getElementById('storefront-view').classList.add('hidden');
@@ -442,16 +517,14 @@ export const adminManageActions = {
     renderAdminDashboard();
   },
 
-  // จัดการรีเควสต์จากเพื่อน
   async setRequestStatus(reqId, status) {
     await updateDoc(doc(db, 'requests', reqId), { status });
   },
 
   async deleteRequest(reqId) {
-    if (confirm('ลบรายการรีเควสต์นี้?')) await deleteDoc(doc(db, 'requests', reqId));
+    if (confirm('ลบรายการรีเควสต์นี้ถาวร?')) await deleteDoc(doc(db, 'requests', reqId));
   },
 
-  // จัดการสมาชิกนักเรียน & แต้มสะสม
   renderAdminMembers() {
     const countEl = document.getElementById('admin-members-count');
     const listEl = document.getElementById('admin-members-list');
@@ -555,7 +628,7 @@ export const adminManageActions = {
     if (!uid || !confirm('ลบรูปโปรไฟล์ของสมาชิกคนนี้?')) return;
     try {
       await updateDoc(doc(db, 'users', uid), { photoData: '' });
-      document.getElementById('adm-mem-avatar').innerHTML = '👤';
+      document.getElementById('adm-mem-avatar').innerHTML = renderAvatarContent('', '👤');
       document.getElementById('adm-mem-remove-photo-btn').classList.add('hidden');
       syncMonthlyLeaderboard();
     } catch (err) {
@@ -568,7 +641,7 @@ export const adminManageActions = {
     if (!confirm(`ส่งลิงก์รีเซ็ตรหัสผ่านไปที่อีเมล ${state.editingMemberEmail}?`)) return;
     try {
       await sendPasswordResetEmail(auth, state.editingMemberEmail);
-      alert(`ส่งลิงก์รีเซ็ตรหัสผ่านไปที่ ${state.editingMemberEmail} เรียบร้อยแล้วครับ! แจ้งให้เพื่อนเปิดดูในกล่องขาเข้าหรือ Spam ได้เลย`);
+      alert(`ส่งลิงก์รีเซ็ตรหัสผ่านไปที่ ${state.editingMemberEmail} เรียบร้อยแล้วครับ!`);
     } catch (err) {
       alert('ส่งลิงก์ไม่สำเร็จ: ' + err.message);
     }
@@ -579,7 +652,6 @@ export const adminManageActions = {
     await deleteDoc(doc(db, 'users', uid));
   },
 
-  // จัดการโค้ดส่วนลด
   async saveCoupon(e) {
     e.preventDefault();
     const code = document.getElementById('cp-code').value.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
@@ -615,7 +687,6 @@ export const adminManageActions = {
     if (confirm(`ลบโค้ดส่วนลด "${code}"?`)) await deleteDoc(doc(db, 'coupons', code));
   },
 
-  // จัดการประเภทสินค้า
   async addCategory(e) {
     e.preventDefault();
     const input = document.getElementById('new-cat-name');
@@ -671,7 +742,17 @@ export const adminManageActions = {
     }
   },
 
-  // จัดการสินค้า, เซตคอมโบ/ถุงสุ่ม & ราคาทุน (พร้อมตัวจัดกรอบสี่เหลี่ยม 1:1)
+  // จัดการสินค้า, ความจุ, ลดเป็นช่วง, Flash Sale, ตำแหน่งหน้าร้าน & ราคาทุน
+  togglePinOrderField() {
+    const mode = document.getElementById('prod-display-mode')?.value || 'normal';
+    const pinInput = document.getElementById('prod-pin-order');
+    if (!pinInput) return;
+    const isPin = mode === 'pin';
+    pinInput.classList.toggle('hidden', !isPin);
+    pinInput.required = isPin;
+    if (isPin && !pinInput.value) pinInput.value = '1';
+  },
+
   async handleProductImageSelect(e) {
     const input = e.target;
     const file = input.files[0];
@@ -706,12 +787,30 @@ export const adminManageActions = {
     e.preventDefault();
     const id = document.getElementById('prod-id').value;
     const costRaw = document.getElementById('prod-cost').value.trim();
+    const capRaw = (document.getElementById('prod-capacity')?.value || '').trim();
+    const bulkRaw = (document.getElementById('prod-bulk-tiers')?.value || '').trim();
+    const displayMode = document.getElementById('prod-display-mode')?.value || 'normal';
+    const pinOrder = displayMode === 'pin'
+      ? Math.max(1, Number(document.getElementById('prod-pin-order')?.value || 1))
+      : 99;
+
+    const flashPriceRaw = (document.getElementById('prod-flash-price')?.value || '').trim();
+    const flashEndRaw = (document.getElementById('prod-flash-end')?.value || '').trim();
+    const flashSalePrice = flashPriceRaw ? roundMoney(flashPriceRaw) : 0;
+    const flashSaleEnd = (flashSalePrice > 0 && flashEndRaw) ? new Date(flashEndRaw).getTime() : 0;
+
     const data = {
       name: document.getElementById('prod-name').value.trim(),
       category: document.getElementById('prod-category').value,
       badge: document.getElementById('prod-badge').value,
       price: roundMoney(document.getElementById('prod-price').value),
       stock: Number(document.getElementById('prod-stock').value),
+      capacity: capRaw ? Math.max(1, Number(capRaw)) : 0,
+      bulkTiers: parseBulkTiers(bulkRaw),
+      displayMode,
+      pinOrder,
+      flashSalePrice,
+      flashSaleEnd: Number.isNaN(flashSaleEnd) ? 0 : flashSaleEnd,
       icon: document.getElementById('prod-icon').value.trim() || '📦',
       description: document.getElementById('prod-desc').value.trim()
     };
@@ -755,6 +854,21 @@ export const adminManageActions = {
     document.getElementById('prod-price').value = p.price;
     document.getElementById('prod-cost').value = state.productCosts[p.id] ?? '';
     document.getElementById('prod-stock').value = p.stock;
+
+    const capEl = document.getElementById('prod-capacity');
+    if (capEl) capEl.value = Number(p.capacity || 0) > 0 ? p.capacity : '';
+    const bulkEl = document.getElementById('prod-bulk-tiers');
+    if (bulkEl) bulkEl.value = formatBulkTiers(p.bulkTiers);
+
+    document.getElementById('prod-display-mode').value = p.displayMode || 'normal';
+    document.getElementById('prod-pin-order').value = p.displayMode === 'pin' ? (p.pinOrder || 1) : '';
+    this.togglePinOrderField();
+
+    const fpEl = document.getElementById('prod-flash-price');
+    const feEl = document.getElementById('prod-flash-end');
+    if (fpEl) fpEl.value = Number(p.flashSalePrice || 0) > 0 ? p.flashSalePrice : '';
+    if (feEl) feEl.value = toDatetimeLocalValue(p.flashSaleEnd);
+
     document.getElementById('prod-icon').value = p.icon || '';
     document.getElementById('prod-desc').value = p.description || '';
 
@@ -775,6 +889,17 @@ export const adminManageActions = {
     document.getElementById('product-form').reset();
     document.getElementById('prod-id').value = '';
     document.getElementById('prod-desc').value = '';
+    document.getElementById('prod-display-mode').value = 'normal';
+    document.getElementById('prod-pin-order').value = '';
+    const capEl = document.getElementById('prod-capacity');
+    if (capEl) capEl.value = '';
+    const bulkEl = document.getElementById('prod-bulk-tiers');
+    if (bulkEl) bulkEl.value = '';
+    const fpEl = document.getElementById('prod-flash-price');
+    const feEl = document.getElementById('prod-flash-end');
+    if (fpEl) fpEl.value = '';
+    if (feEl) feEl.value = '';
+    this.togglePinOrderField();
     state.productImageDraft = undefined;
     document.getElementById('prod-img-input').value = '';
     document.getElementById('prod-img-preview').innerHTML = '📷';
@@ -794,14 +919,14 @@ export const adminManageActions = {
   async seedSampleProducts() {
     if (!confirm('เพิ่มสินค้าตัวอย่าง 8 รายการ (รวมเซตคอมโบและถุงสุ่ม) ลงฐานข้อมูล?')) return;
     const samples = [
-      { name: 'มาม่าหมูสับ (ซอง)', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, icon: '🍜', description: '', photoData: '' },
-      { name: 'ไวไวรสปรุงสำเร็จ', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, icon: '🥢', description: '', photoData: '' },
-      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, icon: '🥔', description: '', photoData: '' },
-      { name: 'ปาร์ตี้รสคาราเมล', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 10, cost: 7.5, stock: 10, icon: '🍿', description: '', photoData: '' },
-      { name: 'เซตแก้ง่วงคาบบ่าย', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
-      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
-      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, icon: '🖊️', description: '', photoData: '' },
-      { name: 'ลิควิดเทปลบคำผิด', category: 'เครื่องเขียน', badge: '', price: 25, cost: 18, stock: 8, icon: '📎', description: '', photoData: '' }
+      { name: 'มาม่าหมูสับ (ซอง)', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, capacity: 6, displayMode: 'top', pinOrder: 99, icon: '🍜', description: '', photoData: '' },
+      { name: 'ไวไวรสปรุงสำเร็จ', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, capacity: 6, displayMode: 'normal', pinOrder: 99, icon: '🥢', description: '', photoData: '' },
+      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, capacity: 25, displayMode: 'top', pinOrder: 99, icon: '🥔', description: '', photoData: '' },
+      { name: 'เยลลี่พิซซ่า', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 5, cost: 3.5, stock: 30, capacity: 2, displayMode: 'normal', pinOrder: 99, icon: '🍕', description: '', photoData: '' },
+      { name: 'เซตแก้ง่วงคาบบ่าย', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, capacity: 25, displayMode: 'pin', pinOrder: 1, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
+      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, capacity: 25, displayMode: 'normal', pinOrder: 99, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
+      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '🖊️', description: '', photoData: '' },
+      { name: 'ลิควิดเทปลบคำผิด', category: 'เครื่องเขียน', badge: '💸 ราคาพิเศษ', price: 25, cost: 18, stock: 8, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '📎', description: '', photoData: '' }
     ];
     try {
       const costUpdates = {};
@@ -811,13 +936,12 @@ export const adminManageActions = {
         costUpdates[ref.id] = cost;
       }
       await setDoc(doc(db, 'settings', 'costs'), costUpdates, { merge: true });
-      alert('ลงสินค้าตัวอย่างพร้อมราคาทุนเรียบร้อยครับ!');
+      alert('ลงสินค้าตัวอย่างพร้อมราคาทุนและความจุเรียบร้อยครับ!');
     } catch (err) {
       alert('เพิ่มไม่ได้: ' + err.message);
     }
   },
 
-  // ตั้งค่าร้าน, สะสมแต้ม & Discord Webhook
   async testDiscordWebhook() {
     const url = document.getElementById('set-discord-webhook').value.trim();
     if (!url) return alert('กรุณาวางลิงก์ Discord Webhook URL ก่อนกดทดสอบครับ');
@@ -845,6 +969,7 @@ export const adminManageActions = {
     e.preventDefault();
     try {
       await setDoc(doc(db, 'settings', 'shop'), {
+        theme: document.getElementById('set-shop-theme')?.value || 'default',
         shopName: document.getElementById('set-shop-name').value.trim(),
         pickupLocation: document.getElementById('set-pickup-location').value.trim(),
         inviteCode: document.getElementById('set-invite-code').value.trim().toUpperCase(),
@@ -852,6 +977,19 @@ export const adminManageActions = {
         promptpayName: document.getElementById('set-promptpay-name').value.trim(),
         cutoffNote: document.getElementById('set-cutoff-note').value.trim(),
         isOpen: document.getElementById('set-is-open').checked,
+        budgetRandomizerEnabled: !!document.getElementById('set-budget-enabled')?.checked,
+        multiBuyEnabled: !!document.getElementById('set-multibuy-enabled')?.checked,
+        multiBuyMinQty: Math.max(2, Number(document.getElementById('set-multibuy-qty')?.value || 3)),
+        multiBuyDiscount: Math.max(0.01, roundMoney(document.getElementById('set-multibuy-discount')?.value || 2)),
+        multiBuyMinItemPrice: Math.max(0, roundMoney(document.getElementById('set-multibuy-min-item')?.value || 0)),
+        multiBuyMinSpend: Math.max(0, roundMoney(document.getElementById('set-multibuy-min-spend')?.value || 0)),
+        freeGiftEnabled: !!document.getElementById('set-freegift-enabled')?.checked,
+        freeGiftMinSpend: Math.max(1, roundMoney(document.getElementById('set-freegift-min')?.value || 30)),
+        freeGiftProductId: document.getElementById('set-freegift-product')?.value || '',
+        addonMaxPrice: Math.max(0, roundMoney(document.getElementById('set-addon-max')?.value ?? 10)),
+        referralEnabled: !!document.getElementById('set-referral-enabled')?.checked,
+        referralBonusStamps: Math.max(1, Number(document.getElementById('set-referral-bonus')?.value || 2)),
+        referralMaxPerUser: Math.max(1, Number(document.getElementById('set-referral-max')?.value || 5)),
         stampEnabled: document.getElementById('set-stamp-enabled').checked,
         stampBahtPerPoint: Math.max(0.01, roundMoney(document.getElementById('set-stamp-baht').value || 20)),
         stampRedeemTarget: Math.max(1, Number(document.getElementById('set-stamp-target').value || 10)),
@@ -860,7 +998,7 @@ export const adminManageActions = {
         openTime: document.getElementById('set-open-time').value || '06:00',
         cutoffTime: document.getElementById('set-cutoff-time').value || '21:00',
         dailyOrderCap: Math.max(0, Number(document.getElementById('set-daily-order-cap').value || 0)),
-        dailyItemCap: Math.max(0, Number(document.getElementById('set-daily-item-cap').value || 0))
+        dailyCapacityCap: Math.max(0, Number(document.getElementById('set-daily-capacity-cap')?.value ?? 250))
       }, { merge: true });
 
       await setDoc(doc(db, 'settings', 'integrations'), {

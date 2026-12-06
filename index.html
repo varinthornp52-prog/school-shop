@@ -15,12 +15,15 @@
 </head>
 <body class="bg-slate-50 text-slate-800 pb-28">
 
+  <!-- แนวไฟประดับธีมเทศกาลด้านบนสุด -->
+  <div id="theme-garland-slot" class="hidden"></div>
+
   <!-- แถบด้านบน (Header) -->
   <header class="sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-200">
-    <div class="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
+    <div class="max-w-6xl mx-auto px-3 sm:px-4 py-3 flex items-center justify-between gap-2">
       <div class="min-w-0">
         <div class="flex items-center gap-2">
-          <span class="text-xl">🏪</span>
+          <span id="header-shop-icon" class="text-xl">🏪</span>
           <h1 id="header-shop-name" class="font-bold text-base sm:text-lg text-slate-900 truncate">ร้านชำห้อง 5/1</h1>
           <span id="header-status-badge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">เปิดรับออเดอร์</span>
         </div>
@@ -36,25 +39,61 @@
         <button id="member-login-btn" onclick="app.openMemberAuth()" class="text-xs font-semibold px-3 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white transition">
           👤 เข้าสู่ระบบ
         </button>
+        <button id="bag-open-btn" onclick="app.openBagModal()" title="กระเป๋าเก็บของแถม & โค้ดส่วนลด" class="hidden relative text-xs font-medium px-2.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition">
+          🎒
+          <span id="bag-count-badge" class="hidden absolute -top-1.5 -right-1 bg-emerald-600 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
+        </button>
         <button id="my-orders-btn" onclick="app.openMyOrders()" class="hidden text-xs font-medium px-2.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition">
           🧾 ออเดอร์
         </button>
-        <button id="member-profile-btn" onclick="app.openProfileModal(false)" class="hidden flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 max-w-[155px] transition">
+        <button id="update-log-btn" onclick="app.openUpdateLogModal()" title="ดูประวัติการอัปเดต (Update Log)" class="text-xs font-medium px-2.5 py-2 rounded-xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 transition">
+          🆕
+        </button>
+        <button id="member-profile-btn" onclick="app.openProfileModal(false)" class="hidden flex items-center gap-2 pl-1 pr-3 py-1 rounded-full bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 max-w-[140px] transition">
           <span id="header-avatar-wrap" class="w-7 h-7 rounded-full bg-orange-200 text-orange-700 flex items-center justify-center overflow-hidden shrink-0 text-sm font-bold border border-white shadow-sm">
             👤
           </span>
           <span id="header-nickname" class="text-xs font-semibold truncate">โปรไฟล์</span>
         </button>
-        <button id="admin-open-btn" onclick="app.openAdmin()" title="หลังบ้านเจ้าของร้าน" class="text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
-          ⚙️
-        </button>
+
+        <!-- ปุ่มฟันเฟือง: เมนูตั้งค่าลูกค้า -->
+        <div class="relative">
+          <button id="customer-settings-btn" onclick="app.toggleCustomerSettingsMenu()" title="เมนูตั้งค่า & ช่วยเหลือ" class="text-xs font-medium px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition">
+            ⚙️
+          </button>
+          <div id="customer-settings-dropdown" class="hidden absolute right-0 mt-2 w-56 bg-white rounded-2xl shadow-xl border border-slate-200 py-1.5 z-50 text-xs text-slate-700">
+            <button onclick="app.openGuideModal()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>📖</span><span>แนะนำการใช้งาน & กฎร้าน</span>
+            </button>
+            <button onclick="app.openCustomerChatModal()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>💬</span><span>ติดต่อแอดมิน / ขอความช่วยเหลือ</span>
+            </button>
+            <button onclick="app.closeCustomerSettingsMenu(); app.openMyOrders()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>🧾</span><span>ประวัติการซื้อ</span>
+            </button>
+            <button onclick="app.openMyRequestsHistoryModal()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>💡</span><span>ประวัติการรีเควสต์ของฉัน</span>
+            </button>
+            <button onclick="app.openBagModal()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>🎒</span><span>กระเป๋าของฉัน (ของแถม/โค้ด)</span>
+            </button>
+            <button onclick="app.openThemeEffectModal()" class="w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2">
+              <span>🎨</span><span>ปรับความละเอียดธีม</span>
+            </button>
+            <div class="border-t border-slate-100 my-1"></div>
+            <button onclick="app.closeCustomerSettingsMenu(); app.openAdmin()" class="w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-400">
+              <span>🛠️</span><span>สำหรับเจ้าของร้าน (Admin)</span>
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </header>
 
-  <!-- หน้าร้าน (Storefront) + แถบขวา (สะสมแต้ม / บอร์ดนักช้อป / ปฏิทิน) -->
-  <main id="storefront-view" class="max-w-6xl mx-auto px-4 pt-4">
-    <!-- แถบแจ้งเตือนโหมดสั่งด่วน -->
+  <!-- หน้าร้าน (Storefront) + แถบขวา -->
+  <main id="storefront-view" class="max-w-6xl mx-auto px-3 sm:px-4 pt-4">
+    <div id="theme-banner-slot" class="hidden"></div>
+
     <div id="express-mode-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-amber-50 border-2 border-amber-300 text-amber-900 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
       <div>
         <p class="font-bold">⚡ โหมดสั่งด่วน (ไม่สมัครสมาชิก)</p>
@@ -65,7 +104,6 @@
       </button>
     </div>
 
-    <!-- แถบแจ้งเตือนหากมีออเดอร์ถูกเลื่อนวันส่ง -->
     <div id="reschedule-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-800 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
       <span>⚠️ <strong>มีออเดอร์ต้องเลือกวันรับของใหม่!</strong> เนื่องจากวันเดิมงดจัดส่ง</span>
       <button onclick="app.openMyOrders()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
@@ -73,7 +111,6 @@
       </button>
     </div>
 
-    <!-- แถบแจ้งเตือนหากแอดมินยกเลิกบิลและขอข้อมูลรับเงินคืน -->
     <div id="refund-info-alert-banner" class="hidden mb-3 p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-400 text-rose-900 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-2">
       <span>💸 <strong>มีออเดอร์รอโอนเงินคืน!</strong> แอดมินยกเลิกรายการและรอช่องทางรับเงินคืนจากคุณ</span>
       <button onclick="app.openMyOrders()" class="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold shrink-0">
@@ -82,10 +119,9 @@
     </div>
 
     <div id="storefront-layout-grid" class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
-      <!-- ฝั่งซ้าย: สินค้า -->
       <div class="min-w-0">
         <div class="mb-3 px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs sm:text-sm flex items-center gap-2">
-          <span>📍</span>
+          <span id="storefront-pickup-icon">📍</span>
           <span><strong>จุดรับของ:</strong> <span id="storefront-pickup-text">ห้อง ม.5/1 (มารับเองที่ห้อง)</span></span>
         </div>
 
@@ -99,11 +135,17 @@
           <span id="closed-banner-desc"> ตอนนี้ร้านปิดรอบรับออเดอร์แล้ว สามารถดูรายการสินค้าไว้ก่อนและกลับมาสั่งรอบถัดไปได้เลยครับ</span>
         </div>
 
-        <div class="space-y-3 mb-5">
-          <div class="flex gap-2">
-            <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา เซตคอมโบ..." oninput="app.renderProducts()"
-              class="flex-1 min-w-0 px-4 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
-            <button id="request-open-btn" onclick="app.openRequestModal()" class="shrink-0 px-3.5 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
+        <div id="flash-sale-slot" class="hidden"></div>
+
+        <div class="space-y-3 mb-4">
+          <div class="flex gap-1.5 sm:gap-2">
+            <input id="search-input" type="text" placeholder="🔍 ค้นหาขนม มาม่า ปากกา..." oninput="app.renderProducts()"
+              class="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400">
+            <button id="budget-open-btn" onclick="app.openBudgetModal()" title="สุ่มจัดเซตขนมตามงบ" class="shrink-0 px-3 py-2.5 rounded-2xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 text-xs sm:text-sm font-semibold flex items-center gap-1 transition">
+              <span>🎲</span>
+              <span class="hidden sm:inline">สุ่มตามงบ</span>
+            </button>
+            <button id="request-open-btn" onclick="app.openRequestModal()" class="shrink-0 px-3 py-2.5 rounded-2xl bg-violet-50 hover:bg-violet-100 text-violet-700 border border-violet-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition">
               <span>💡</span>
               <span class="hidden sm:inline">รีเควสต์ของ</span>
               <span class="sm:hidden">รีเควสต์</span>
@@ -113,20 +155,17 @@
           <div id="category-tabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
         </div>
 
-        <div id="products-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-          <div class="col-span-full text-center py-12 text-slate-400 text-sm">กำลังโหลดรายการสินค้า...</div>
+        <div id="products-grid" class="space-y-4">
+          <div class="text-center py-12 text-slate-400 text-sm">กำลังโหลดรายการสินค้า...</div>
         </div>
       </div>
 
-      <!-- ฝั่งขวา: บัตรสะสมแต้ม + บอร์ดนักช้อป + ปฏิทินวันจัดส่ง -->
       <aside id="storefront-sidebar" class="space-y-4 lg:sticky lg:top-20">
-        <!-- บัตรสะสมแต้ม -->
         <div id="store-stamp-card" class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <h2 class="font-bold text-sm text-slate-900">🎫 บัตรสะสมแต้ม</h2>
           <div id="store-stamp-box"></div>
         </div>
 
-        <!-- บอร์ดนักช้อปประจำเดือน -->
         <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <h2 class="font-bold text-sm text-slate-900">🏆 นักช้อปประจำเดือน</h2>
@@ -135,7 +174,6 @@
           <div id="store-leaderboard-box" class="space-y-1.5"></div>
         </div>
 
-        <!-- ปฏิทินวันจัดส่ง -->
         <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <div>
             <h2 class="font-bold text-sm text-slate-900">📅 ปฏิทินวันจัดส่ง</h2>
@@ -160,6 +198,189 @@
       <div class="text-right">
         <span id="cart-total-text" class="font-bold text-lg">฿0</span>
       </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างกระเป๋าของฉัน (Bag) -->
+  <div id="bag-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeBagModal()">
+    <div class="bg-white w-full sm:max-w-lg max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-lg text-slate-900">🎒 กระเป๋าของฉัน</h2>
+          <p class="text-xs text-slate-500">เก็บของแถมและโค้ดส่วนลดพิเศษ — ของแถมอยู่ได้ตลอดไป กดเลือกวันส่งเมื่อพร้อม</p>
+        </div>
+        <button onclick="app.closeBagModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="bag-items-list" class="space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างเลือกวันจัดส่งของแถมจากกระเป๋า -->
+  <div id="bag-redeem-modal" class="hidden fixed inset-0 z-[55] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5">
+      <div class="flex items-center justify-between">
+        <div>
+          <h3 id="bag-redeem-title" class="font-bold text-base text-emerald-800">🎁 รับของแถม</h3>
+          <p class="text-xs text-slate-500">เลือกวันที่ต้องการมารับของ (ฟรี ไม่ต้องชำระเงิน)</p>
+        </div>
+        <button onclick="app.closeBagRedeemModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+      <div class="flex justify-between items-center bg-emerald-50 px-3 py-2 rounded-xl text-xs">
+        <span class="text-slate-600">วันที่เลือกรับของ:</span>
+        <span id="bag-redeem-date-label" class="font-bold text-emerald-700">-</span>
+      </div>
+      <div id="bag-redeem-calendar-box" class="border rounded-2xl p-3"></div>
+      <button id="bag-redeem-confirm-btn" onclick="app.confirmRedeemBagGift()" class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+        ✅ ยืนยันรับของแถม (ฟรี)
+      </button>
+    </div>
+  </div>
+
+  <!-- หน้าต่างแชทติดต่อแอดมิน (ฝั่งลูกค้า) -->
+  <div id="customer-chat-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeCustomerChatModal()">
+    <div class="bg-white w-full sm:max-w-md h-[82vh] sm:h-[560px] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden">
+      <div class="p-4 border-b flex items-center justify-between bg-slate-900 text-white">
+        <div>
+          <h3 class="font-bold text-sm">💬 แชทติดต่อแอดมิน</h3>
+          <p class="text-[11px] text-slate-300">บันทึกประวัติแชททุกครั้งที่เข้าใช้งาน</p>
+        </div>
+        <button onclick="app.closeCustomerChatModal()" class="text-slate-300 hover:text-white text-xl px-2">✕</button>
+      </div>
+      <div id="customer-chat-messages" class="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50"></div>
+      <form onsubmit="app.sendCustomerChatMessage(event)" class="p-3 border-t bg-white flex gap-2">
+        <input id="customer-chat-input" type="text" maxlength="400" placeholder="พิมพ์ข้อความถึงแอดมิน..." class="flex-1 px-3.5 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold shrink-0">ส่ง</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- หน้าต่างแชทลูกค้า (ฝั่งแอดมิน) -->
+  <div id="admin-chat-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeAdminChatModal()">
+    <div class="bg-white w-full sm:max-w-3xl h-[88vh] sm:h-[600px] rounded-t-3xl sm:rounded-3xl flex flex-col overflow-hidden">
+      <div class="p-4 border-b flex items-center justify-between bg-slate-900 text-white">
+        <div>
+          <h3 class="font-bold text-sm">💬 แชทกับลูกค้า (Admin)</h3>
+          <p class="text-[11px] text-slate-300">ค้นหาชื่อสมาชิกเพื่อดูประวัติแชทและตอบกลับได้ทันที</p>
+        </div>
+        <button onclick="app.closeAdminChatModal()" class="text-slate-300 hover:text-white text-xl px-2">✕</button>
+      </div>
+      <div class="flex-1 grid grid-cols-1 sm:grid-cols-[240px_1fr] min-h-0">
+        <div class="border-b sm:border-b-0 sm:border-r p-3 flex flex-col gap-2 max-h-48 sm:max-h-none overflow-hidden">
+          <input id="admin-chat-search" type="text" placeholder="🔍 ค้นหาชื่อ / ห้อง..." oninput="app.renderAdminChatList?.() || app.selectAdminChatUser(null)"
+            class="w-full px-3 py-1.5 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-orange-400">
+          <div id="admin-chat-user-list" class="flex-1 overflow-y-auto space-y-1.5"></div>
+        </div>
+        <div class="flex flex-col min-h-0">
+          <div id="admin-chat-active-title" class="px-4 py-2.5 border-b text-xs font-bold text-slate-700 bg-slate-50">เลือกลูกค้าจากรายชื่อเพื่อเริ่มแชท</div>
+          <div id="admin-chat-messages" class="flex-1 overflow-y-auto p-4 space-y-2.5 bg-slate-50/50"></div>
+          <form id="admin-chat-form" onsubmit="app.sendAdminChatMessage(event)" class="hidden p-3 border-t bg-white flex gap-2">
+            <input id="admin-chat-input" type="text" maxlength="400" placeholder="พิมพ์ข้อความตอบกลับลูกค้า..." class="flex-1 px-3.5 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400">
+            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shrink-0">ส่ง</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างแนะนำการใช้งาน & กฎระเบียบร้าน -->
+  <div id="guide-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeGuideModal()">
+    <div class="bg-white w-full sm:max-w-lg max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-lg text-slate-900">📖 คู่มือการใช้งาน & กฎระเบียบร้าน</h2>
+          <p class="text-xs text-slate-500">สรุปทุกฟีเจอร์และกติกาของร้านแบบเข้าใจง่าย</p>
+        </div>
+        <button onclick="app.closeGuideModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="guide-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- หน้าต่าง Update Log -->
+  <div id="update-log-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeUpdateLogModal()">
+    <div class="bg-white w-full sm:max-w-md max-h-[85vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-base text-slate-900">🆕 บันทึกการอัปเดต (Update Log)</h2>
+          <p class="text-xs text-slate-500">ฟีเจอร์ใหม่และการปรับปรุงของร้านในแต่ละเวอร์ชัน</p>
+        </div>
+        <button onclick="app.closeUpdateLogModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="update-log-body" class="space-y-3"></div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างประวัติการรีเควสต์ของฉัน (ทั้งที่ลบและไม่ลบ) -->
+  <div id="my-requests-history-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeMyRequestsHistoryModal()">
+    <div class="bg-white w-full sm:max-w-lg max-h-[85vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-base text-slate-900">💡 ประวัติการรีเควสต์ของฉัน</h2>
+          <p class="text-xs text-slate-500">แสดงรายการที่คุณเคยเสนอทั้งหมด ทั้งรายการปัจจุบันและที่ลบไปแล้ว</p>
+        </div>
+        <button onclick="app.closeMyRequestsHistoryModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="my-requests-history-list" class="space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- หน้าต่างปรับความละเอียดเอฟเฟกต์ธีม (0–100%) -->
+  <div id="theme-effect-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) app.closeThemeEffectModal()">
+    <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-2.5">
+        <h3 class="font-bold text-base text-slate-900">🎨 ปรับความละเอียดธีม</h3>
+        <button onclick="app.closeThemeEffectModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">ปรับระดับเอฟเฟกต์ของธีมเทศกาล (ปรับเป็น <strong>0%</strong> เพื่อปิดธีมและเอฟเฟกต์ทั้งหมดให้หน้าเรียบสบายตา)</p>
+      <div class="space-y-2">
+        <div class="flex justify-between text-xs font-semibold">
+          <span>ความละเอียดเอฟเฟกต์</span>
+          <span id="theme-effect-pct-label" class="text-orange-600">100%</span>
+        </div>
+        <input id="theme-effect-slider" type="range" min="0" max="100" step="10" value="100" oninput="app.handleThemeEffectSlider(this.value)"
+          class="w-full accent-orange-500 cursor-pointer">
+        <div class="flex justify-between text-[10px] text-slate-400">
+          <span>0% (ปิดธีม)</span>
+          <span>50% (พอดีๆ)</span>
+          <span>100% (จัดเต็ม)</span>
+        </div>
+      </div>
+      <button onclick="app.closeThemeEffectModal()" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold">เรียบร้อย</button>
+    </div>
+  </div>
+
+  <!-- หน้าต่างสุ่มจัดเซตตามงบ (Budget Randomizer) -->
+  <div id="budget-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeBudgetModal()">
+    <div class="bg-white w-full sm:max-w-md max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-base text-slate-900">🎲 มีงบเท่านี้ กินอะไรดี?</h2>
+          <p class="text-xs text-slate-500">สุ่มจัดเซตขนมที่มีในสต็อกให้ลงตัวพอดีงบของคุณ</p>
+        </div>
+        <button onclick="app.closeBudgetModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+
+      <div class="space-y-2.5">
+        <div class="flex gap-2">
+          <input id="budget-amount-input" type="number" min="1" step="1" value="20" placeholder="กรอกงบ (บาท)"
+            class="flex-1 px-3.5 py-2 rounded-xl border text-sm font-semibold outline-none focus:ring-2 focus:ring-orange-400">
+          <button type="button" onclick="app.generateBudgetSet()" class="px-4 py-2 rounded-xl bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold shrink-0 transition">
+            🎲 สุ่มเลย
+          </button>
+        </div>
+        <div class="flex gap-1.5 flex-wrap text-xs">
+          <button type="button" onclick="app.generateBudgetSet(15)" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-orange-100 text-slate-700 font-medium">฿15</button>
+          <button type="button" onclick="app.generateBudgetSet(20)" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-orange-100 text-slate-700 font-medium">฿20</button>
+          <button type="button" onclick="app.generateBudgetSet(30)" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-orange-100 text-slate-700 font-medium">฿30</button>
+          <button type="button" onclick="app.generateBudgetSet(50)" class="px-3 py-1 rounded-full bg-slate-100 hover:bg-orange-100 text-slate-700 font-medium">฿50</button>
+        </div>
+      </div>
+
+      <div id="budget-result-box" class="min-h-[100px]"></div>
+
+      <button id="budget-add-btn" type="button" onclick="app.addBudgetSetToCart()" class="hidden w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition">
+        🛒 ใส่ตะกร้าทั้งเซตนี้เลย
+      </button>
     </div>
   </div>
 
@@ -218,7 +439,7 @@
     </div>
   </div>
 
-  <!-- หน้าต่างโปรไฟล์สมาชิก (ดูข้อมูล / แก้ไขข้อมูล / เปลี่ยนรหัสผ่าน) -->
+  <!-- หน้าต่างโปรไฟล์สมาชิก -->
   <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-md max-h-[92vh] overflow-y-auto rounded-3xl p-6 space-y-4">
       <div class="flex items-center justify-between">
@@ -229,7 +450,6 @@
         <button id="profile-close-btn" onclick="app.closeProfileModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
       </div>
 
-      <!-- โหมด 1: แสดงข้อมูลส่วนตัว -->
       <div id="profile-view-section" class="hidden space-y-4">
         <div class="flex flex-col items-center text-center pt-1">
           <div id="prof-view-avatar" class="w-24 h-24 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden text-4xl border-4 border-orange-50 shadow-sm">👤</div>
@@ -256,13 +476,24 @@
           </div>
         </div>
 
-        <!-- บัตรสะสมแต้มในหน้าโปรไฟล์ -->
         <div id="prof-stamp-wrap" class="bg-orange-50/50 border border-orange-200/80 rounded-2xl p-3.5 space-y-2">
           <p class="text-xs font-bold text-slate-800">🎫 บัตรสะสมแต้มของฉัน</p>
           <div id="prof-stamp-box"></div>
         </div>
 
-        <!-- ตั้งค่าความเป็นส่วนตัวบนบอร์ดนักช้อป -->
+        <div id="prof-referral-wrap" class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="text-xs font-bold text-emerald-900">🤝 รหัสชวนเพื่อนของฉัน</p>
+              <p id="prof-referral-desc" class="text-[11px] text-emerald-700">ส่งให้เพื่อนกรอกตอนสมัคร รับแต้มเพิ่มทันที!</p>
+            </div>
+            <button type="button" onclick="app.copyReferralCode()" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
+              คัดลอก
+            </button>
+          </div>
+          <p id="prof-referral-code" class="text-center font-bold text-sm tracking-widest py-1.5 rounded-xl bg-white border border-emerald-200 text-emerald-800">-</p>
+        </div>
+
         <label class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer text-xs">
           <div>
             <p class="font-semibold text-slate-800">🕵️ ซ่อนชื่อฉันบนบอร์ดนักช้อป</p>
@@ -284,7 +515,6 @@
         </div>
       </div>
 
-      <!-- โหมด 2: ฟอร์มแก้ไขข้อมูลส่วนตัว -->
       <form id="profile-edit-section" onsubmit="app.saveProfile(event)" class="hidden space-y-3 text-sm">
         <div class="flex flex-col items-center gap-2 pb-1">
           <div class="relative">
@@ -301,6 +531,11 @@
         <div id="profile-invite-wrap" class="bg-amber-50 border border-amber-200 p-3 rounded-2xl">
           <label class="block text-xs font-semibold text-amber-800 mb-1">🔑 รหัสลับนักเรียนพิริยาลัยฯ *</label>
           <input id="prof-invite" type="text" placeholder="กรอกรหัสลับที่ได้รับจากร้าน" class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm uppercase outline-none focus:ring-2 focus:ring-amber-400">
+        </div>
+
+        <div id="profile-referral-wrap" class="hidden bg-emerald-50 border border-emerald-200 p-3 rounded-2xl">
+          <label class="block text-xs font-semibold text-emerald-800 mb-1">🤝 รหัสชวนเพื่อน (ถ้ามี — รับแต้มสะสมฟรี!)</label>
+          <input id="prof-referral-input" type="text" placeholder="เช่น REF-AB12CD (เว้นว่างได้)" class="w-full px-3 py-2 rounded-xl border border-emerald-300 bg-white text-sm uppercase outline-none focus:ring-2 focus:ring-emerald-400">
         </div>
 
         <div class="grid grid-cols-2 gap-3">
@@ -350,7 +585,6 @@
         <button id="profile-logout-edit-btn" type="button" onclick="app.logoutMember()" class="w-full py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 text-xs font-medium transition">ออกจากระบบ</button>
       </form>
 
-      <!-- โหมด 3: เปลี่ยนรหัสผ่านเอง -->
       <div id="profile-password-section" class="hidden space-y-3 text-sm">
         <div id="pw-google-notice" class="hidden bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-2.5 text-xs text-blue-900">
           <p class="font-semibold">บัญชีนี้เข้าสู่ระบบด้วย Google</p>
@@ -474,13 +708,13 @@
     </div>
   </div>
 
-  <!-- หน้าต่างกล่องรีเควสต์ของที่อยากกิน (รองรับแนบรูปตัวอย่าง) -->
+  <!-- หน้าต่างกล่องรีเควสต์ของที่อยากกิน -->
   <div id="request-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full sm:max-w-lg max-h-[90vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b pb-3">
         <div>
           <h2 class="font-bold text-lg text-slate-900">💡 รีเควสต์ของที่อยากกิน / อยากใช้</h2>
-          <p class="text-xs text-slate-500">เสนอขนมหรือเครื่องเขียนพร้อมแนบรูปตัวอย่าง และกดโหวตดันของที่ชอบได้เลย</p>
+          <p class="text-xs text-slate-500">เสนอขนมพร้อมแนบรูปตัวอย่าง · ลบโพสต์ตัวเองได้ภายใน 7 วัน (หากคนโหวตไม่เกิน 5 คน)</p>
         </div>
         <button onclick="app.closeRequestModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
       </div>
@@ -513,7 +747,7 @@
     </div>
   </div>
 
-  <!-- หน้าต่างชำระเงิน (Checkout Modal — รองรับทั้งโหมดปกติและโหมดสั่งด่วน) -->
+  <!-- หน้าต่างชำระเงิน (Checkout Modal) -->
   <div id="checkout-modal" class="hidden fixed inset-0 z-40 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
       <div class="flex items-center justify-between border-b pb-3">
@@ -521,7 +755,6 @@
         <button onclick="app.closeCheckout()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
       </div>
 
-      <!-- ข้อมูลผู้สั่ง (โหมดสมาชิกปกติ) -->
       <div id="checkout-member-box" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 text-xs space-y-1.5">
         <div class="flex items-center justify-between">
           <span class="font-semibold text-slate-700">👤 ข้อมูลผู้สั่ง (ดึงจากสมาชิก)</span>
@@ -531,7 +764,6 @@
         <p class="text-amber-700 font-medium pt-1 border-t border-slate-200">📍 มารับของที่: <span id="checkout-pickup-text">ห้อง ม.5/1</span></p>
       </div>
 
-      <!-- ข้อมูลผู้สั่ง (โหมดสั่งด่วน: กรอกชื่อช่องเดียว + รับวันเร็วที่สุด) -->
       <div id="checkout-express-box" class="hidden bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2.5 text-xs">
         <div class="flex items-center justify-between gap-2">
           <span class="font-bold text-amber-900">⚡ โหมดสั่งด่วน (ไม่สมัครสมาชิก)</span>
@@ -548,9 +780,12 @@
         </div>
       </div>
 
+      <div id="checkout-progress-box" class="hidden bg-orange-50/60 border border-orange-200 rounded-2xl p-3 space-y-2"></div>
+
       <div id="checkout-items" class="space-y-2 text-sm"></div>
 
-      <!-- เลือกวันจัดส่ง (ซ่อนในโหมดสั่งด่วน) -->
+      <div id="checkout-addons-box" class="hidden bg-slate-50 border border-slate-200 rounded-2xl p-3"></div>
+
       <div id="checkout-calendar-section" class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
         <div class="flex items-center justify-between gap-2">
           <span class="text-xs font-bold text-slate-800">📅 เลือกวันที่ต้องการรับของ *</span>
@@ -560,7 +795,6 @@
         <div id="checkout-calendar-box" class="bg-white rounded-xl border p-2.5"></div>
       </div>
 
-      <!-- โค้ดส่วนลด (ซ่อนในโหมดสั่งด่วน) -->
       <div id="checkout-coupon-section" class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
         <label class="block text-xs font-semibold text-slate-700">🎟️ โค้ดส่วนลด (ถ้ามี)</label>
         <div class="flex gap-2">
@@ -572,7 +806,6 @@
         <p id="coupon-status" class="hidden text-xs"></p>
       </div>
 
-      <!-- แลกแต้มสะสมเป็นส่วนลด (ซ่อนในโหมดสั่งด่วน) -->
       <div id="checkout-stamp-box" class="hidden bg-amber-50/70 border border-amber-200 rounded-2xl p-3">
         <label class="flex items-center justify-between gap-2 cursor-pointer text-xs">
           <div>
@@ -583,11 +816,18 @@
         </label>
       </div>
 
-      <!-- สรุปยอดสุทธิ -->
       <div class="bg-orange-50 p-3.5 rounded-2xl border border-orange-100 space-y-1.5">
         <div id="checkout-subtotal-row" class="hidden flex justify-between text-xs text-slate-600">
           <span>ยอดสินค้า</span>
           <span id="checkout-subtotal">฿0</span>
+        </div>
+        <div id="checkout-itembulk-row" class="hidden flex justify-between text-xs text-indigo-700 font-medium">
+          <span>🏷️ ส่วนลดซื้อหลายชิ้น (รายสินค้า)</span>
+          <span id="checkout-itembulk-discount">-฿0</span>
+        </div>
+        <div id="checkout-multibuy-row" class="hidden flex justify-between text-xs text-blue-700 font-medium">
+          <span id="checkout-multibuy-label">🛍️ ส่วนลดซื้อเหมา</span>
+          <span id="checkout-multibuy-discount">-฿0</span>
         </div>
         <div id="checkout-discount-row" class="hidden flex justify-between text-xs text-emerald-700 font-medium">
           <span id="checkout-discount-label">ส่วนลดโค้ด</span>
@@ -710,14 +950,12 @@
 
       <p id="adm-refund-reason" class="hidden text-xs bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-2.5"></p>
 
-      <!-- กรณีลูกค้าเลือก PromptPay -> เจน QR ล็อกยอดโอนคืน -->
       <div id="adm-refund-qr-wrap" class="bg-slate-50 border rounded-2xl p-4 text-center space-y-2">
         <p class="text-xs font-semibold text-blue-800 bg-blue-100 inline-block px-3 py-1 rounded-full">สแกน QR โอนเงินคืน (ล็อกยอดอัตโนมัติ)</p>
         <div id="adm-refund-qr" class="flex justify-center my-2 bg-white p-3 rounded-xl inline-block border"></div>
         <p id="adm-refund-pp-info" class="text-xs text-slate-700"></p>
       </div>
 
-      <!-- กรณีลูกค้าเลือกบัญชีธนาคาร -->
       <div id="adm-refund-bank-box" class="hidden bg-slate-50 border rounded-2xl p-4"></div>
 
       <form onsubmit="app.confirmAdminRefund(event)" class="space-y-3">
@@ -740,7 +978,7 @@
       <div class="flex items-center justify-between">
         <div>
           <h3 class="font-bold text-lg text-slate-900">👤 ข้อมูลส่วนตัวสมาชิก</h3>
-          <p class="text-xs text-slate-500">ตรวจสอบ แก้ไขข้อมูล ปรับแต้มสะสม หรือส่งลิงก์รีเซ็ตรหัสผ่าน</p>
+          <p class="text-xs text-slate-500">ตรวจสอบ แก้ไขข้อมูล ปรับแต้ม ส่งโค้ดเข้ากระเป๋า หรือรีเซ็ตรหัสผ่าน</p>
         </div>
         <button onclick="app.closeAdminMemberModal()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
       </div>
@@ -802,9 +1040,17 @@
         </button>
       </form>
 
+      <div class="grid grid-cols-2 gap-2">
+        <button type="button" onclick="app.adminSendCouponToBag(document.getElementById('adm-mem-uid').value)" class="py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
+          🎟️ ส่งโค้ดเข้ากระเป๋า
+        </button>
+        <button type="button" onclick="app.closeAdminMemberModal(); app.selectAdminChatUser(document.getElementById('adm-mem-uid').value); app.openAdminChatModal()" class="py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold transition">
+          💬 เปิดแชทคุย
+        </button>
+      </div>
+
       <div class="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200 space-y-2">
         <p class="text-xs font-bold text-indigo-900">🔐 จัดการรหัสผ่านสมาชิก</p>
-        <p class="text-[11px] text-indigo-800">ด้วยระบบความปลอดภัยของ Firebase แอดมินไม่สามารถพิมพ์ทับรหัสผ่านผู้อื่นโดยตรงได้ แต่สามารถกดส่งลิงก์รีเซ็ตรหัสผ่านไปที่อีเมลสมาชิกเพื่อให้เจ้าตัวตั้งรหัสใหม่ได้ทันที</p>
         <button type="button" onclick="app.adminSendPasswordReset()" class="w-full py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold transition">
           📧 ส่งลิงก์รีเซ็ตรหัสผ่านไปที่อีเมลสมาชิก
         </button>
@@ -812,22 +1058,27 @@
     </div>
   </div>
 
-  <!-- หน้าหลังบ้าน (Admin Panel) + ปฏิทินควบคุมวันจัดส่งด้านขวา -->
+  <!-- หน้าหลังบ้าน (Admin Panel) -->
   <section id="admin-view" class="hidden max-w-6xl mx-auto px-4 pt-4 space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-white p-4 rounded-2xl">
       <div>
         <h2 class="font-bold text-base">🛠️ ระบบจัดการหลังบ้าน</h2>
         <p id="admin-user-email" class="text-xs text-slate-300"></p>
       </div>
-      <div class="flex gap-2">
+      <div class="flex items-center gap-2">
+        <!-- ปุ่มฟันเฟืองฝั่งแอดมิน (แชท + สมาชิก) -->
+        <button onclick="app.openAdminChatModal()" class="relative text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 font-semibold">
+          💬 แชทลูกค้า
+          <span id="admin-chat-unread-badge" class="hidden absolute -top-1.5 -right-1.5 bg-rose-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">0</span>
+        </button>
+        <button onclick="app.switchAdminTab('members')" class="text-xs px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20">👥 สมาชิก</button>
         <button onclick="app.showStorefront()" class="text-xs px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20">ดูหน้าร้าน</button>
-        <button onclick="app.logoutAdmin()" class="text-xs px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600">ออกจากระบบ</button>
+        <button onclick="app.logoutAdmin()" class="text-xs px-3 py-1.5 rounded-xl bg-rose-500 hover:bg-rose-600">ออก</button>
       </div>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-[1fr_290px] gap-4 items-start">
       <div class="min-w-0 space-y-4">
-        <!-- แท็บ 10 เมนู -->
         <div class="grid grid-cols-5 gap-1.5 text-[10px] sm:text-xs font-medium">
           <button onclick="app.switchAdminTab('picking')" id="tab-btn-picking" class="py-2.5 px-1 rounded-xl bg-orange-500 text-white">📋 จัดของ</button>
           <button onclick="app.switchAdminTab('orders')" id="tab-btn-orders" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600 relative">
@@ -845,10 +1096,8 @@
           <button onclick="app.switchAdminTab('settings')" id="tab-btn-settings" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">⚙️ ตั้งค่า</button>
         </div>
 
-        <!-- Tab 1: ใบจัดของ -->
         <div id="admin-tab-picking" class="space-y-3"></div>
 
-        <!-- Tab 2: ออเดอร์แยกตามวันจัดส่ง & คืนเงิน -->
         <div id="admin-tab-orders" class="hidden space-y-3">
           <div id="admin-refund-alert-bar" class="hidden p-3.5 rounded-2xl bg-rose-50 border-2 border-rose-300 text-rose-900 text-xs flex flex-wrap items-center justify-between gap-2">
             <span id="admin-refund-alert-text" class="font-semibold">💸 มีรายการรอคืนเงิน</span>
@@ -878,7 +1127,6 @@
           <div id="admin-orders-list" class="space-y-3"></div>
         </div>
 
-        <!-- Tab 3: รายการที่สำเร็จ (รีเซ็ตทุก 30 วัน) -->
         <div id="admin-tab-completed" class="hidden space-y-3">
           <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
             <div class="flex flex-wrap items-center justify-between gap-2">
@@ -898,7 +1146,6 @@
           <div id="admin-completed-list" class="space-y-2.5"></div>
         </div>
 
-        <!-- Tab 4: ถังขยะ (รีเซ็ตทุก 30 วัน) -->
         <div id="admin-tab-trash" class="hidden space-y-3">
           <div class="bg-white p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -936,16 +1183,39 @@
               <select id="prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
               <select id="prod-badge" class="px-3 py-2 rounded-xl border bg-white">
                 <option value="">ไม่มีป้ายกำกับ</option>
-                <option value="🎁 เซตคอมโบ">🎁 เซตคอมโบ</option>
-                <option value="🎲 ถุงสุ่ม">🎲 ถุงสุ่ม</option>
+                <option value="⭐ แนะนำ">⭐ แนะนำ</option>
                 <option value="🔥 ขายดี">🔥 ขายดี</option>
                 <option value="✨ มาใหม่">✨ มาใหม่</option>
-                <option value="⭐ แนะนำ">⭐ แนะนำ</option>
                 <option value="💸 ราคาพิเศษ">💸 ราคาพิเศษ</option>
+                <option value="🎁 เซตคอมโบ">🎁 เซตคอมโบ</option>
+                <option value="🎲 ถุงสุ่ม">🎲 ถุงสุ่ม</option>
               </select>
               <input id="prod-price" type="number" min="0.01" step="0.01" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
               <input id="prod-cost" type="number" min="0" step="0.01" placeholder="ราคาทุน (เห็นเฉพาะคุณ)" class="px-3 py-2 rounded-xl border bg-emerald-50/40 border-emerald-200">
               <input id="prod-stock" type="number" min="0" required placeholder="จำนวนสต็อก" class="px-3 py-2 rounded-xl border">
+
+              <!-- ความจุ (หน่วย) & ส่วนลดเป็นช่วงรายสินค้า -->
+              <input id="prod-capacity" type="number" min="1" step="1" placeholder="ความจุ/ชิ้น (เว้นว่าง=อัตโนมัติ)" class="px-3 py-2 rounded-xl border bg-sky-50/50 border-sky-200 text-xs sm:text-sm">
+              <input id="prod-bulk-tiers" type="text" placeholder="ส่วนลดเป็นช่วง เช่น 3:10%, 5:20% หรือ 3:2" class="col-span-2 px-3 py-2 rounded-xl border bg-indigo-50/50 border-indigo-200 text-xs sm:text-sm">
+
+              <select id="prod-display-mode" onchange="app.togglePinOrderField()" class="col-span-2 sm:col-span-2 px-3 py-2 rounded-xl border bg-amber-50/50 border-amber-200 text-xs sm:text-sm">
+                <option value="normal">🎲 ตำแหน่งหน้าร้าน: สุ่มเรียงปกติ</option>
+                <option value="top">⭐ ตำแหน่งหน้าร้าน: ขึ้นโซนต้นๆ แบบสุ่ม</option>
+                <option value="pin">📌 ตำแหน่งหน้าร้าน: ปักหมุดอันดับต้น (ระบุเลข)</option>
+              </select>
+              <input id="prod-pin-order" type="number" min="1" max="99" placeholder="ลำดับปักหมุด (1, 2...)" class="hidden col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border border-amber-300 bg-white">
+
+              <div class="col-span-full grid grid-cols-1 sm:grid-cols-2 gap-2 p-2.5 rounded-xl bg-rose-50/70 border border-rose-200">
+                <div>
+                  <label class="block text-[11px] font-semibold text-rose-800 mb-1">⚡ ราคา Flash Sale (เว้นว่างถ้าไม่ลด)</label>
+                  <input id="prod-flash-price" type="number" min="0.01" step="0.01" placeholder="เช่น 5.50" class="w-full px-3 py-1.5 rounded-lg border bg-white text-sm">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-rose-800 mb-1">⏳ หมดเวลา Flash Sale</label>
+                  <input id="prod-flash-end" type="datetime-local" class="w-full px-3 py-1.5 rounded-lg border bg-white text-xs sm:text-sm">
+                </div>
+              </div>
+
               <input id="prod-icon" placeholder="อีโมจิ (🍜 หรือ 🎁) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
               <textarea id="prod-desc" rows="2" placeholder="รายละเอียดสินค้า / รายการของในเซตคอมโบ หรือคำใบ้ถุงสุ่ม (ถ้ามี)" class="col-span-full px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-orange-400"></textarea>
 
@@ -972,10 +1242,8 @@
           <div id="admin-stock-list" class="space-y-2"></div>
         </div>
 
-        <!-- Tab 6: Dashboard ยอดขาย & กำไรสุทธิ -->
         <div id="admin-tab-dashboard" class="hidden space-y-3"></div>
 
-        <!-- Tab 7: จัดการโค้ดส่วนลด -->
         <div id="admin-tab-coupons" class="hidden space-y-4">
           <div class="bg-white p-4 rounded-2xl border space-y-3">
             <h3 class="font-bold text-sm">🎟️ สร้างโค้ดส่วนลดใหม่</h3>
@@ -995,7 +1263,6 @@
           <div id="admin-coupons-list" class="space-y-2"></div>
         </div>
 
-        <!-- Tab 8: รีเควสต์จากเพื่อน -->
         <div id="admin-tab-requests" class="hidden space-y-3">
           <div class="bg-white p-4 rounded-2xl border">
             <h3 class="font-bold text-sm">💡 รายการของที่เพื่อนรีเควสต์ (เรียงตามคะแนนโหวต)</h3>
@@ -1004,7 +1271,6 @@
           <div id="admin-requests-list" class="space-y-2.5"></div>
         </div>
 
-        <!-- Tab 9: สมาชิก -->
         <div id="admin-tab-members" class="hidden space-y-3">
           <div class="bg-white p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1019,8 +1285,18 @@
 
         <!-- Tab 10: ตั้งค่าร้าน -->
         <div id="admin-tab-settings" class="hidden bg-white p-5 rounded-2xl border space-y-4">
-          <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, สะสมแต้ม, ตัดรอบ, โควตา & แจ้งเตือน</h3>
+          <h3 class="font-bold text-base">⚙️ ตั้งค่าร้าน, ธีมเทศกาล, โปรโมชัน, ความจุ & แจ้งเตือน</h3>
           <form onsubmit="app.saveSettings(event)" class="space-y-4 text-sm">
+            <div class="p-4 rounded-2xl bg-rose-50/70 border border-rose-200 space-y-2">
+              <label class="block text-xs font-bold text-rose-900">🎨 ธีมตกแต่งหน้าร้าน (เปลี่ยนสี ไฟประดับ ไอคอน แบนเนอร์ และเอฟเฟกต์ทั้งเว็บ)</label>
+              <select id="set-shop-theme" class="w-full px-3 py-2.5 rounded-xl border border-rose-300 bg-white font-medium text-sm outline-none focus:ring-2 focus:ring-rose-400">
+                <option value="default">☀️ ธีมปกติ (มาตรฐาน)</option>
+                <option value="christmas">🎄 คริสต์มาส (Christmas — โทนแดง-เขียว-ทอง + ไฟประดับ + หิมะตก)</option>
+                <option value="newyear">🎆 ปีใหม่ (New Year — โทนน้ำเงิน-ทอง + ประกายไฟ)</option>
+                <option value="valentine">💕 วาเลนไทน์ (Valentine — โทนชมพู-แดง + หัวใจลอย)</option>
+              </select>
+            </div>
+
             <div class="space-y-3">
               <div>
                 <label class="block text-xs font-medium text-slate-600 mb-1">ชื่อร้าน</label>
@@ -1050,13 +1326,83 @@
                 <label class="block text-xs font-medium text-slate-600 mb-1">ข้อความแจ้งเวลาตัดรอบ / กติกาหน้าร้าน</label>
                 <input id="set-cutoff-note" placeholder="เช่น สั่งได้ทุกวัน เลือกรับของที่ห้อง ม.5/1" class="w-full px-3 py-2 rounded-xl border">
               </div>
-              <label class="flex items-center gap-2 pt-1 cursor-pointer">
-                <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">
-                <span class="font-medium">สวิตช์หลักเปิดร้าน (เอาติ๊กออกเพื่อปิดร้านทันทีไม่สนเวลา)</span>
-              </label>
+              <div class="flex flex-wrap gap-4 pt-1">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input id="set-is-open" type="checkbox" class="w-4 h-4 accent-orange-500">
+                  <span class="font-medium">สวิตช์หลักเปิดร้าน</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input id="set-budget-enabled" type="checkbox" class="w-4 h-4 accent-orange-500">
+                  <span class="font-medium">🎲 เปิดปุ่มสุ่มตามงบหน้าร้าน</span>
+                </label>
+              </div>
             </div>
 
-            <!-- ตั้งค่าบัตรสะสมแต้ม -->
+            <!-- โปรโมชันดันยอดขาย: ซื้อเหมา / ของแถมเข้ากระเป๋า / แอดออน / ชวนเพื่อน -->
+            <div class="p-4 rounded-2xl bg-violet-50/70 border border-violet-200 space-y-3">
+              <p class="font-bold text-violet-900">🚀 โปรโมชันดันยอดขาย, ของแถมเข้ากระเป๋า & ชวนเพื่อน</p>
+
+              <div class="space-y-2 pt-1">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input id="set-multibuy-enabled" type="checkbox" class="w-4 h-4 accent-violet-600">
+                  <span class="font-semibold text-xs text-violet-900">🛍️ เปิดโปรซื้อเหมา (Multi-buy ลดอัตโนมัติในตะกร้า)</span>
+                </label>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label class="block text-[11px] text-violet-800 mb-1">ซื้อครบ (ชิ้น)</label>
+                    <input id="set-multibuy-qty" type="number" min="2" value="3" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-violet-800 mb-1">ลดทันที (บาท)</label>
+                    <input id="set-multibuy-discount" type="number" min="0.01" step="0.01" value="2" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-violet-800 mb-1">ราคาขั้นต่ำ/ชิ้น (฿)</label>
+                    <input id="set-multibuy-min-item" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                  <div>
+                    <label class="block text-[11px] text-violet-800 mb-1">ยอดรวมขั้นต่ำ (฿)</label>
+                    <input id="set-multibuy-min-spend" type="number" min="0" step="0.01" value="0" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                </div>
+              </div>
+
+              <div class="space-y-2 pt-2 border-t border-violet-200/70">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input id="set-freegift-enabled" type="checkbox" class="w-4 h-4 accent-violet-600">
+                  <span class="font-semibold text-xs text-violet-900">🎁 เปิดของแถมตามยอด (ส่งเข้ากระเป๋าลูกค้าอัตโนมัติ)</span>
+                </label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <div>
+                    <label class="block text-[11px] text-violet-800 mb-1">ยอดครบ (บาท)</label>
+                    <input id="set-freegift-min" type="number" min="1" step="0.01" value="30" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                  <div class="sm:col-span-2">
+                    <label class="block text-[11px] text-violet-800 mb-1">เลือกสินค้าที่จะให้เป็นของแถมเข้ากระเป๋า</label>
+                    <select id="set-freegift-product" class="w-full px-2.5 py-1.5 rounded-xl border bg-white"></select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-violet-200/70">
+                <div>
+                  <label class="block text-[11px] font-semibold text-violet-900 mb-1">🍬 แอดออนหน้าตะกร้า (ไม่เกิน ฿ · 0=ปิด)</label>
+                  <input id="set-addon-max" type="number" min="0" step="0.01" value="10" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-violet-900 mb-1">🤝 โบนัสชวนเพื่อน (แต้ม/คน)</label>
+                  <div class="flex items-center gap-2">
+                    <input id="set-referral-enabled" type="checkbox" class="w-4 h-4 accent-violet-600 shrink-0">
+                    <input id="set-referral-bonus" type="number" min="1" value="2" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-semibold text-violet-900 mb-1">จำกัดชวนเพื่อนสูงสุด (คน)</label>
+                  <input id="set-referral-max" type="number" min="1" value="5" class="w-full px-2.5 py-1.5 rounded-xl border bg-white">
+                </div>
+              </div>
+            </div>
+
             <div class="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-3">
               <label class="flex items-center gap-2 cursor-pointer">
                 <input id="set-stamp-enabled" type="checkbox" class="w-4 h-4 accent-orange-500">
@@ -1097,7 +1443,7 @@
 
             <div class="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-3">
               <div>
-                <p class="font-bold text-emerald-900">🎒 จำกัดโควตาต่อวัน (กันหิ้วไปโรงเรียนไม่ไหว)</p>
+                <p class="font-bold text-emerald-900">🎒 โควตา & ความจุต่อวัน (มาตรฐาน: เยลลี่พิซซ่า = 2 หน่วย)</p>
                 <p class="text-xs text-emerald-700">ใส่เลข 0 หากไม่ต้องการจำกัด</p>
               </div>
               <div class="grid grid-cols-2 gap-3">
@@ -1106,8 +1452,8 @@
                   <input id="set-daily-order-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
                 </div>
                 <div>
-                  <label class="block text-xs font-medium text-emerald-800 mb-1">รับสูงสุด (ชิ้นรวม / วัน)</label>
-                  <input id="set-daily-item-cap" type="number" min="0" value="0" class="w-full px-3 py-2 rounded-xl border bg-white">
+                  <label class="block text-xs font-medium text-emerald-800 mb-1">ความจุสูงสุด (หน่วย / วัน)</label>
+                  <input id="set-daily-capacity-cap" type="number" min="0" value="250" class="w-full px-3 py-2 rounded-xl border bg-white">
                 </div>
               </div>
             </div>
@@ -1115,7 +1461,7 @@
             <div class="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
               <div>
                 <p class="font-bold text-indigo-900">🔔 แจ้งเตือนออเดอร์ใหม่ & คืนเงินเข้า Discord</p>
-                <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันทีที่มีคนสั่งหรือขอยกเลิก</p>
+                <p class="text-xs text-indigo-700">วางลิงก์ Discord Webhook URL เพื่อรับแจ้งเตือนเด้งเข้ามือถือทันที</p>
               </div>
               <div class="flex flex-col sm:flex-row gap-2">
                 <input id="set-discord-webhook" type="url" placeholder="https://discord.com/api/webhooks/..." class="flex-1 px-3 py-2 rounded-xl border bg-white text-xs">
@@ -1128,7 +1474,6 @@
         </div>
       </div>
 
-      <!-- แถบขวาของ Admin: ปฏิทินควบคุมวันจัดส่ง + ปุ่มซิงก์บอร์ดนักช้อป -->
       <aside class="space-y-4 lg:sticky lg:top-20">
         <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2">
           <div>
@@ -1149,7 +1494,7 @@
     </div>
   </section>
 
-  <!-- Modal เลือกวันจัดส่งใหม่ (กรณีวันเดิมงดส่ง) -->
+  <!-- Modal เลือกวันจัดส่งใหม่ -->
   <div id="reschedule-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-3.5">
       <div class="flex items-center justify-between">
@@ -1170,7 +1515,7 @@
     </div>
   </div>
 
-  <!-- Modal จัดกรอบรูปภาพ (กรอบสี่เหลี่ยม 1:1 สำหรับสินค้า/รีเควสต์ และกรอบวงกลมสำหรับโปรไฟล์) -->
+  <!-- Modal จัดกรอบรูปภาพ -->
   <div id="image-cropper-modal" class="hidden fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
     <div class="bg-white w-full max-w-sm rounded-3xl p-5 space-y-4 shadow-2xl">
       <div class="flex items-start justify-between gap-2">
@@ -1181,11 +1526,9 @@
         <button type="button" onclick="app.cancelCropper()" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
       </div>
 
-      <!-- พื้นที่พรีวิว 280x280 -->
       <div id="cropper-stage" class="w-[280px] h-[280px] mx-auto relative overflow-hidden rounded-2xl bg-slate-100 border-2 border-slate-200 touch-none select-none cursor-grab active:cursor-grabbing">
         <canvas id="cropper-canvas" class="w-full h-full block"></canvas>
 
-        <!-- หน้ากากกรอบสี่เหลี่ยม (พร้อมเส้นตาราง 3x3) -->
         <div id="cropper-mask-square" class="pointer-events-none absolute inset-0 border-2 border-orange-500/80 rounded-2xl">
           <div class="absolute inset-y-0 left-1/3 border-l border-white/60 shadow-sm"></div>
           <div class="absolute inset-y-0 left-2/3 border-l border-white/60 shadow-sm"></div>
@@ -1193,13 +1536,11 @@
           <div class="absolute inset-x-0 top-2/3 border-t border-white/60 shadow-sm"></div>
         </div>
 
-        <!-- หน้ากากกรอบวงกลม (บังมุมนอกวงกลมให้มืดลง เห็นตัวอย่างวงกลมจริง) -->
         <div id="cropper-mask-circle" class="hidden pointer-events-none absolute inset-0">
           <div class="w-full h-full rounded-full border-2 border-white shadow-[0_0_0_9999px_rgba(15,23,42,0.58)]"></div>
         </div>
       </div>
 
-      <!-- แถบซูม + ปุ่มลัด -->
       <div class="space-y-2.5">
         <div class="flex items-center gap-2.5 text-xs">
           <span class="text-slate-500 shrink-0">🔍 ซูม</span>
@@ -1228,12 +1569,11 @@
     </div>
   </div>
 
-  <!-- Modal ดูรูปขยายใหญ่ (ใช้ร่วมกันทั้งสลิปโอนจ่าย, สลิปโอนคืน และรูปของรีเควสต์) -->
+  <!-- Modal ดูรูปขยายใหญ่ -->
   <div id="slip-modal" class="hidden fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
     <img id="slip-modal-img" class="max-h-[90vh] max-w-full rounded-2xl shadow-2xl" />
   </div>
 
-  <!-- โหลดไฟล์หลักของแอป -->
   <script type="module" src="./app.js"></script>
 </body>
 </html>

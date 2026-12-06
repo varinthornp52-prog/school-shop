@@ -48,6 +48,14 @@ import {
 } from "./engagement.js";
 import { refundActions } from "./refund.js";
 import { cropperActions } from "./cropper.js";
+import { applyShopTheme } from "./themes.js";
+import { growthActions, tickFlashSaleCountdown } from "./growth.js";
+import {
+  renderBagModal,
+  renderCustomerChat,
+  renderAdminChatUI,
+  extrasActions
+} from "./extras.js";
 
 // รวมคำสั่งทุกโมดูลเข้าสู่ window.app
 window.app = {
@@ -58,6 +66,9 @@ window.app = {
   ...engagementActions,
   ...refundActions,
   ...cropperActions,
+  ...growthActions,
+  ...extrasActions,
+  renderAdminChatList: renderAdminChatUI,
   switchAdminTab(tab) {
     adminManageActions.switchAdminTab.call(this, tab);
     document.getElementById('tab-btn-orders')?.classList.add('relative');
@@ -72,13 +83,33 @@ function subscribeLeaderboard(monthKey) {
   });
 }
 
+// ปิดเมนูตั้งค่าลูกค้าอัตโนมัติเมื่อคลิกพื้นที่อื่นนอกเมนู
+document.addEventListener('click', (e) => {
+  const btn = document.getElementById('customer-settings-btn');
+  const menu = document.getElementById('customer-settings-dropdown');
+  if (!btn || !menu || menu.classList.contains('hidden')) return;
+  if (!btn.contains(e.target) && !menu.contains(e.target)) {
+    menu.classList.add('hidden');
+  }
+});
+
 // ---------- เริ่มการทำงาน Real-time Listeners และนาฬิกา ----------
+applyShopTheme(state.settings.theme);
 subscribeDailyStats(state.currentDateKey);
 subscribeLeaderboard(getMonthKey(state.currentDateKey));
 renderAllCalendars();
 renderStampWidgets();
 renderLeaderboardSidebar();
 applyExpressModeUI();
+
+// จัดระยะคั่น 2 แถวของแถบสินค้าพิเศษใหม่เมื่อหมุนจอหรือย่อ-ขยายหน้าต่าง
+let resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    window.app?.renderProducts();
+  }, 180);
+});
 
 setInterval(() => {
   const nowKey = getBangkokNow().dateKey;
@@ -90,9 +121,10 @@ setInterval(() => {
     renderAllCalendars();
   }
   updateLiveAvailabilityUI();
+  tickFlashSaleCountdown();
 }, 1000);
 
-// ฟังลิงก์ Discord Webhook ตลอดเวลา (รองรับแจ้งเตือนจากทั้งสมาชิกและโหมดสั่งด่วน)
+// ฟังลิงก์ Discord Webhook ตลอดเวลา
 onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
   state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
   const input = document.getElementById('set-discord-webhook');
@@ -120,11 +152,15 @@ onSnapshot(collection(db, 'leaderboardPrivacy'), (snap) => {
   }
 });
 
-// ฟังรายการรีเควสต์ของที่อยากกิน
+// ฟังรายการรีเควสต์ของที่อยากกิน (เก็บทั้งหมดไว้ดูประวัติ + กรองรายการที่ยังไม่ถูกลบแสดงหน้าร้าน)
 onSnapshot(collection(db, 'requests'), (snap) => {
-  state.requests = snap.docs
+  const all = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (Number(b.voteCount || 0) - Number(a.voteCount || 0)) || ((b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)));
+
+  state.allRequests = all;
+  state.requests = all.filter(r => !r.isDeleted);
+
   renderRequestsModal();
   renderAdminRequests();
   const badge = document.getElementById('request-badge-count');
@@ -135,7 +171,7 @@ onSnapshot(collection(db, 'requests'), (snap) => {
   }
 });
 
-// ฟังค่าตั้งค่าร้าน, สะสมแต้ม และวันงดจัดส่ง
+// ฟังค่าตั้งค่าร้าน, ธีมเทศกาล, โปรโมชัน, ความจุ, สะสมแต้ม และวันงดจัดส่ง
 onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   if (snap.exists()) {
     const data = snap.data();
@@ -164,6 +200,7 @@ onSnapshot(collection(db, 'products'), (snap) => {
   renderAdminStock();
   updateCartBar();
   renderProductDetailModal();
+  renderBagModal();
 }, (err) => {
   document.getElementById('products-grid').innerHTML =
     `<div class="col-span-full text-center py-10 text-rose-500 text-sm">เชื่อมต่อฐานข้อมูลไม่ได้ (${escapeHtml(err.message)})</div>`;
@@ -180,12 +217,16 @@ onAuthStateChanged(auth, (user) => {
   state.myOrders = [];
   state.members = [];
   state.coupons = [];
+  state.myChat = null;
+  state.allChats = [];
+  state.activeAdminChatUid = null;
 
   if (state.user && state.expressMode) {
     state.expressMode = false;
   }
 
   renderRequestsModal();
+  renderBagModal();
 
   if (!state.user) {
     applyExpressModeUI();
@@ -198,6 +239,7 @@ onAuthStateChanged(auth, (user) => {
 
   applyExpressModeUI();
 
+  // ฟังข้อมูลโปรไฟล์ + กระเป๋าของฉัน (Bag)
   state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
     state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     updateMemberHeaderUI();
@@ -206,6 +248,7 @@ onAuthStateChanged(auth, (user) => {
     renderCategories();
     window.app.renderProducts();
     renderProductDetailModal();
+    renderBagModal();
 
     if (state.userProfile && !document.getElementById('profile-view-section').classList.contains('hidden')) {
       renderProfileView();
@@ -220,6 +263,13 @@ onAuthStateChanged(auth, (user) => {
     }
   });
 
+  // ฟังแชทติดต่อแอดมินของตัวเอง
+  state.unsubs.myChat = onSnapshot(doc(db, 'chats', state.user.uid), (snap) => {
+    state.myChat = snap.exists() ? { id: snap.id, ...snap.data() } : { messages: [] };
+    renderCustomerChat();
+  });
+
+  // ฟังออเดอร์ของตัวเอง
   const myQ = query(collection(db, 'orders'), where('userId', '==', state.user.uid));
   state.unsubs.myOrders = onSnapshot(myQ, (snap) => {
     state.myOrders = snap.docs
@@ -246,6 +296,11 @@ onAuthStateChanged(auth, (user) => {
       renderAdminCoupons();
     });
 
+    state.unsubs.allChats = onSnapshot(collection(db, 'chats'), (snap) => {
+      state.allChats = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      renderAdminChatUI();
+    });
+
     const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
     state.unsubs.orders = onSnapshot(ordQ, (snap) => {
       state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -263,6 +318,7 @@ onAuthStateChanged(auth, (user) => {
         .map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (a.classRoom || '').localeCompare(b.classRoom || '', 'th') || (a.nickname || '').localeCompare(b.nickname || '', 'th'));
       window.app.renderAdminMembers();
+      renderAdminChatUI();
     });
   }
 });

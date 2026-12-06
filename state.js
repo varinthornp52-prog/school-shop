@@ -7,6 +7,7 @@ import {
   formatThaiDate,
   buildCalendarHTML
 } from "./calendar.js";
+import { getThemeConfig } from "./themes.js";
 
 export const RETENTION_DAYS = 30;
 export const RETENTION_MS = RETENTION_DAYS * 86400 * 1000;
@@ -30,14 +31,17 @@ export const state = {
   avatarDraft: undefined,
   productImageDraft: undefined,
   requestImageDraft: '',
+  budgetDraft: [],
   editingMemberEmail: '',
   purgedIds: new Set(),
+  productShuffleWeights: {},
   products: [],
   productCosts: {},
   orders: [],
   myOrders: [],
   members: [],
   requests: [],
+  allRequests: [],
   coupons: [],
   reviews: [],
   leaderboard: null,
@@ -53,6 +57,11 @@ export const state = {
   adminCancelOrderId: null,
   adminRefundOrderId: null,
   adminRefundSlipBase64: '',
+  myChat: null,
+  allChats: [],
+  activeAdminChatUid: null,
+  redeemingBagItemId: null,
+  bagRedeemDate: '',
   cart: {},
   selectedCategory: 'ทั้งหมด',
   displayCategories: ['ทั้งหมด'],
@@ -63,10 +72,10 @@ export const state = {
   selectedDeliveryDate: '',
   rescheduleOrderId: null,
   rescheduleDate: '',
-  calOffset: { store: 0, admin: 0, checkout: 0, reschedule: 0 },
+  calOffset: { store: 0, admin: 0, checkout: 0, reschedule: 0, bagRedeem: 0 },
   dashboardPeriod: '7d',
   currentDateKey: getBangkokNow().dateKey,
-  dailyStats: { orderCount: 0, itemCount: 0 },
+  dailyStats: { orderCount: 0, itemCount: 0, capacityCount: 0 },
   discordWebhookUrl: '',
   lastCanOrder: null,
   unsubs: {
@@ -77,10 +86,13 @@ export const state = {
     dailyStats: null,
     leaderboard: null,
     costs: null,
-    coupons: null
+    coupons: null,
+    myChat: null,
+    allChats: null
   },
   settings: {
     shopName: 'ร้านชำห้อง 5/1',
+    theme: 'default',
     promptpayId: '0800000000',
     promptpayName: 'ยังไม่ตั้งชื่อบัญชี (ตั้งในหลังบ้าน)',
     pickupLocation: 'ห้อง ม.5/1 (มารับเองที่ห้อง)',
@@ -91,11 +103,25 @@ export const state = {
     openTime: '06:00',
     cutoffTime: '21:00',
     dailyOrderCap: 0,
-    dailyItemCap: 0,
+    dailyCapacityCap: 250,
     stampEnabled: true,
     stampBahtPerPoint: 20,
     stampRedeemTarget: 10,
     stampRedeemDiscount: 15,
+    budgetRandomizerEnabled: true,
+    multiBuyEnabled: false,
+    multiBuyMinQty: 3,
+    multiBuyDiscount: 2,
+    multiBuyMinItemPrice: 0,
+    multiBuyMinSpend: 0,
+    freeGiftEnabled: false,
+    freeGiftMinSpend: 30,
+    freeGiftProductId: '',
+    freeGiftText: 'ลูกอมฟรี 1 เม็ด',
+    addonMaxPrice: 10,
+    referralEnabled: true,
+    referralBonusStamps: 2,
+    referralMaxPerUser: 5,
     closedDeliveryDates: [],
     categories: ['มาม่าดิบ', 'ขนมขบเคี้ยว', 'เครื่องเขียน', 'เซตคอมโบ & ถุงสุ่ม', 'อื่นๆ']
   }
@@ -120,8 +146,31 @@ export const reqStatusMap = {
   added: { label: '✅ ลงขายแล้ว!', cls: 'bg-emerald-100 text-emerald-700' }
 };
 
+// คำนวณความจุสินค้า (มาตรฐาน: เยลลี่พิซซ่า = 2 หน่วย)
+export function getProductCapacity(p) {
+  if (!p) return 5;
+  if (p.capacity !== undefined && p.capacity !== '' && Number(p.capacity) > 0) {
+    return Number(p.capacity);
+  }
+  const text = `${p.name || ''} ${p.category || ''}`.toLowerCase();
+  if (/เยลลี่|ปีโป้|ลูกอม|หมากฝรั่ง|กัมมี่|พิซซ่า/.test(text)) return 2;
+  if (/ปากกา|ดินสอ|ยางลบ|ลิควิด|ไม้บรรทัด|เครื่องเขียน/.test(text)) return 3;
+  if (/มาม่า|ไวไว|ยำยำ|บะหมี่/.test(text)) return 6;
+  if (/เลย์|ปาร์ตี้|เทสโต|โปเต้|คอนเน่|โดริโทส|ขนมขบเคี้ยว|ถุงใหญ่/.test(text)) return 25;
+  if (/คอมโบ|ถุงสุ่ม/.test(text)) return 25;
+  if (/น้ำ|นม|เครื่องดื่ม|ขวด|กล่อง/.test(text)) return 15;
+  return 5;
+}
+
+export function getProductShuffleWeight(id) {
+  if (state.productShuffleWeights[id] === undefined) {
+    state.productShuffleWeights[id] = Math.random();
+  }
+  return state.productShuffleWeights[id];
+}
+
 export function clearUserListeners() {
-  ['orders', 'members', 'profile', 'myOrders', 'costs', 'coupons'].forEach(k => {
+  ['orders', 'members', 'profile', 'myOrders', 'costs', 'coupons', 'myChat', 'allChats'].forEach(k => {
     if (state.unsubs[k]) {
       state.unsubs[k]();
       state.unsubs[k] = null;
@@ -164,9 +213,12 @@ export function getDaysRemaining(timestampMs) {
   return Math.max(0, RETENTION_DAYS - elapsedDays);
 }
 
-export function renderAvatarContent(photoData, fallbackIcon = '👤') {
+export function renderAvatarContent(photoData, fallbackIcon) {
   if (photoData && typeof photoData === 'string' && photoData.startsWith('data:image/')) {
     return `<img src="${photoData}" class="w-full h-full object-cover" alt="profile">`;
+  }
+  if (!fallbackIcon || fallbackIcon === '👤') {
+    return getThemeConfig(state.settings.theme).memberFallbackIcon || '👤';
   }
   return fallbackIcon;
 }
@@ -189,7 +241,7 @@ export function renderProductMedia(p, heightClass = 'aspect-square') {
     : 'w-full aspect-square rounded-xl';
 
   const badgeHtml = p.badge
-    ? `<span class="absolute top-2 left-2 z-10 text-[10px] font-semibold px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
+    ? `<span class="absolute top-1.5 left-1.5 z-10 text-[9px] sm:text-[10px] font-semibold px-1.5 sm:px-2 py-0.5 rounded-full shadow-sm ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>`
     : '';
 
   let mediaHtml = '';
@@ -202,7 +254,7 @@ export function renderProductMedia(p, heightClass = 'aspect-square') {
       <img src="${escapeHtml(p.icon.trim())}" class="w-full h-full object-contain" alt="${escapeHtml(p.name)}">
     </div>`;
   } else {
-    mediaHtml = `<div class="${frameCls} bg-orange-50/70 flex items-center justify-center ${isDetail ? 'text-6xl' : 'text-5xl'}">${escapeHtml(p.icon || '📦')}</div>`;
+    mediaHtml = `<div class="${frameCls} bg-orange-50/70 flex items-center justify-center ${isDetail ? 'text-6xl' : 'text-4xl sm:text-5xl'}">${escapeHtml(p.icon || '📦')}</div>`;
   }
   return `<div class="relative">${badgeHtml}${mediaHtml}</div>`;
 }
@@ -370,24 +422,24 @@ export function getShopAvailability() {
   }
 
   const orderCap = Number(s.dailyOrderCap || 0);
-  const itemCap = Number(s.dailyItemCap || 0);
+  const capLimit = Number(s.dailyCapacityCap || 0);
   if (orderCap > 0 && stats.orderCount >= orderCap) {
     return {
       canOrder: false,
-      badgeText: 'โควตาวันนี้เต็มแล้ว',
+      badgeText: 'โควตาบิลเต็มแล้ว',
       badgeClass: 'bg-amber-100 text-amber-800',
       closedTitle: '🎒 โควตาออเดอร์วันนี้เต็มแล้ว:',
-      closedDesc: ` วันนี้รับครบ ${orderCap} บิลแล้ว เดี๋ยวหิ้วไปห้องไม่ไหว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
+      closedDesc: ` วันนี้รับครบ ${orderCap} บิลแล้ว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
       countdownText
     };
   }
-  if (itemCap > 0 && stats.itemCount >= itemCap) {
+  if (capLimit > 0 && Number(stats.capacityCount || 0) >= capLimit) {
     return {
       canOrder: false,
-      badgeText: 'โควตาชิ้นเต็มแล้ว',
+      badgeText: 'ความจุวันนี้เต็มแล้ว',
       badgeClass: 'bg-amber-100 text-amber-800',
-      closedTitle: '🎒 โควตาจำนวนชิ้นวันนี้เต็มแล้ว:',
-      closedDesc: ` วันนี้รับครบ ${itemCap} ชิ้นแล้ว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
+      closedTitle: '🎒 ความจุกระเป๋าวันนี้เต็มแล้ว:',
+      closedDesc: ` วันนี้รับครบ ${capLimit} หน่วยแล้ว เดี๋ยวหิ้วไปโรงเรียนไม่ไหว กลับมาสั่งใหม่รอบพรุ่งนี้นะครับ`,
       countdownText
     };
   }
@@ -409,8 +461,13 @@ export function updateCartBar() {
     const p = state.products.find(x => x.id === id);
     if (!p || qty <= 0) { delete state.cart[id]; continue; }
     if (qty > p.stock) state.cart[id] = p.stock;
+    const isFlash = Number(p.flashSalePrice || 0) > 0
+      && Number(p.flashSalePrice) < Number(p.price || 0)
+      && Number(p.flashSaleEnd || 0) > Date.now()
+      && Number(p.stock || 0) > 0;
+    const unitPrice = isFlash ? roundMoney(p.flashSalePrice) : roundMoney(p.price);
     totalQty += state.cart[id];
-    totalPrice = roundMoney(totalPrice + state.cart[id] * p.price);
+    totalPrice = roundMoney(totalPrice + state.cart[id] * unitPrice);
   }
   const bar = document.getElementById('cart-bar');
   const avail = getShopAvailability();
@@ -454,10 +511,10 @@ export function updateLiveAvailabilityUI(forceRenderProducts = false) {
   }
 
   const orderCap = Number(s.dailyOrderCap || 0);
-  const itemCap = Number(s.dailyItemCap || 0);
+  const capLimit = Number(s.dailyCapacityCap || 0);
   const quotaParts = [];
   if (orderCap > 0) quotaParts.push(`เหลือ ${Math.max(0, orderCap - stats.orderCount)}/${orderCap} บิล`);
-  if (itemCap > 0) quotaParts.push(`เหลือ ${Math.max(0, itemCap - stats.itemCount)}/${itemCap} ชิ้น`);
+  if (capLimit > 0) quotaParts.push(`ความจุเหลือ ${Math.max(0, capLimit - Number(stats.capacityCount || 0))}/${capLimit} หน่วย`);
 
   if (quotaParts.length) {
     const quotaText = `🎒 โควตาวันนี้: ${quotaParts.join(' · ')}`;
@@ -481,8 +538,12 @@ export function subscribeDailyStats(dateKey) {
   state.currentDateKey = dateKey;
   state.unsubs.dailyStats = onSnapshot(doc(db, 'dailyStats', dateKey), (snap) => {
     state.dailyStats = snap.exists()
-      ? { orderCount: Number(snap.data().orderCount || 0), itemCount: Number(snap.data().itemCount || 0) }
-      : { orderCount: 0, itemCount: 0 };
+      ? {
+          orderCount: Number(snap.data().orderCount || 0),
+          itemCount: Number(snap.data().itemCount || 0),
+          capacityCount: Number(snap.data().capacityCount || 0)
+        }
+      : { orderCount: 0, itemCount: 0, capacityCount: 0 };
     updateLiveAvailabilityUI();
   });
 }
