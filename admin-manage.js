@@ -49,7 +49,7 @@ export function populateFreeGiftProductSelect() {
   sel.value = current;
 }
 
-// ---------- แสดงผลตั้งค่าร้าน, ธีม, โปรโมชัน, ความจุ, หมวดหมู่, รีเควสต์, กำไร, คูปอง และสต็อก ----------
+// ---------- แสดงผลตั้งค่าร้าน, ประกาศด่วน, ธีม, โปรโมชัน, ความจุ ----------
 export function applySettingsToUI() {
   const s = state.settings;
   const stampEnabled = s.stampEnabled !== false;
@@ -62,6 +62,17 @@ export function applySettingsToUI() {
   document.getElementById('checkout-pickup-text').textContent = s.pickupLocation || 'ห้อง ม.5/1';
   document.getElementById('success-pickup-note').textContent =
     `มารับของตามวันที่เลือกที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"`;
+
+  // แถบประกาศด่วนหน้าร้าน
+  const annText = (s.announcementText || '').trim();
+  const annBar = document.getElementById('announcement-bar');
+  const annTextEl = document.getElementById('announcement-text');
+  if (annBar && annTextEl) {
+    annTextEl.textContent = annText;
+    annBar.classList.toggle('hidden', !annText);
+  }
+  const annInput = document.getElementById('set-announcement-text');
+  if (annInput) annInput.value = annText;
 
   const stampCardEl = document.getElementById('store-stamp-card');
   if (stampCardEl) stampCardEl.classList.toggle('hidden', !stampEnabled);
@@ -85,7 +96,6 @@ export function applySettingsToUI() {
   const budgetChk = document.getElementById('set-budget-enabled');
   if (budgetChk) budgetChk.checked = s.budgetRandomizerEnabled !== false;
 
-  // โปรโมชันดันยอดขาย, ของแถมเข้ากระเป๋า & ชวนเพื่อน
   const mbChk = document.getElementById('set-multibuy-enabled');
   if (mbChk) mbChk.checked = !!s.multiBuyEnabled;
   const mbQty = document.getElementById('set-multibuy-qty');
@@ -128,6 +138,32 @@ export function applySettingsToUI() {
   updateLiveAvailabilityUI(true);
   renderAllCalendars();
   renderStampWidgets();
+}
+
+export function renderAdminMacroCategories() {
+  const macros = state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'];
+  const listEl = document.getElementById('admin-macro-list');
+  if (listEl) {
+    listEl.innerHTML = macros.map((m, idx) => {
+      const count = state.products.filter(p => (p.macroCategory || 'อาหารและขนม') === m).length;
+      return `
+        <div class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-orange-50 border border-orange-200 text-xs">
+          <span class="font-semibold text-orange-900">${escapeHtml(m)}</span>
+          <span class="text-[11px] text-orange-600">(${count})</span>
+          <button type="button" onclick="app.renameMacroCategory(${idx})" title="เปลี่ยนชื่อหมวดใหญ่" class="ml-1 text-blue-600 hover:text-blue-800">✏️</button>
+          <button type="button" onclick="app.deleteMacroCategory(${idx})" title="ลบหมวดใหญ่" class="text-rose-500 hover:text-rose-700 font-bold">✕</button>
+        </div>`;
+    }).join('');
+  }
+
+  const selectEl = document.getElementById('prod-macro-category');
+  if (selectEl) {
+    const currentVal = selectEl.value;
+    const optionMacros = [...macros];
+    if (currentVal && !optionMacros.includes(currentVal)) optionMacros.push(currentVal);
+    selectEl.innerHTML = optionMacros.map(m => `<option value="${escapeHtml(m)}">🗂️ ${escapeHtml(m)}</option>`).join('');
+    if (currentVal && optionMacros.includes(currentVal)) selectEl.value = currentVal;
+  }
 }
 
 export function renderAdminCategories() {
@@ -382,6 +418,42 @@ export function renderAdminCoupons() {
 
 export function renderAdminStock() {
   populateFreeGiftProductSelect();
+
+  // แสดงกล่องแจ้งเตือนสต็อกใกล้หมด (<=3) & ยอดคนกดเตือนของเข้า
+  const lowBox = document.getElementById('admin-low-stock-box');
+  if (lowBox) {
+    const lowItems = state.products
+      .filter(p => Number(p.stock || 0) <= 3 || Number(p.restockCount || 0) > 0)
+      .sort((a, b) => Number(b.restockCount || 0) - Number(a.restockCount || 0) || Number(a.stock || 0) - Number(b.stock || 0));
+
+    if (!lowItems.length) {
+      lowBox.classList.add('hidden');
+      lowBox.innerHTML = '';
+    } else {
+      lowBox.classList.remove('hidden');
+      lowBox.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="font-bold text-sm text-amber-900">⚠️ สต็อกใกล้หมด (≤ 3 ชิ้น) & ยอดคนรอของเข้า (${lowItems.length} รายการ)</h3>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${lowItems.map(p => {
+            const waitCount = Number(p.restockCount || (p.restockVoters || []).length);
+            return `
+              <div class="bg-white border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2 text-xs">
+                <div class="min-w-0">
+                  <p class="font-semibold text-slate-900 truncate">${escapeHtml(p.name)}</p>
+                  <p class="text-[11px] text-slate-500">
+                    คงเหลือ <strong class="${p.stock <= 0 ? 'text-rose-600' : 'text-amber-600'}">${p.stock} ชิ้น</strong>
+                    ${waitCount > 0 ? ` · <span class="text-amber-700 font-bold">🔔 รอของเข้า ${waitCount} คน</span>` : ''}
+                  </p>
+                </div>
+                <button onclick="app.adjustStock('${p.id}', 5)" class="shrink-0 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">+5 ชิ้น</button>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }
+  }
+
   const box = document.getElementById('admin-stock-list');
   if (!box) return;
   if (!state.products.length) {
@@ -394,6 +466,7 @@ export function renderAdminStock() {
     const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
     const cap = getProductCapacity(p);
     const bulkText = formatBulkTiers(p.bulkTiers);
+    const waitCount = Number(p.restockCount || (p.restockVoters || []).length);
     const flashBadge = isFlashSaleActive(p)
       ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">⚡ Flash ฿${roundMoney(p.flashSalePrice)}</span>`
       : '';
@@ -414,9 +487,10 @@ export function renderAdminStock() {
               ${flashBadge}
               ${posBadge}
               ${p.badge ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>` : ''}
+              ${waitCount > 0 ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800">🔔 รอ ${waitCount}</span>` : ''}
             </div>
             <p class="text-xs text-slate-500 mt-0.5">
-              ${escapeHtml(p.category)} · ขาย ฿${p.price}
+              🗂️ ${escapeHtml(p.macroCategory || 'อาหารและขนม')} › ${escapeHtml(p.category)} · ขาย ฿${p.price}
               ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
               · 📦 ${cap} หน่วย
               · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong>
@@ -687,6 +761,59 @@ export const adminManageActions = {
     if (confirm(`ลบโค้ดส่วนลด "${code}"?`)) await deleteDoc(doc(db, 'coupons', code));
   },
 
+  // จัดการหมวดใหญ่ (Macro Categories)
+  async addMacroCategory(e) {
+    e.preventDefault();
+    const input = document.getElementById('new-macro-name');
+    const name = input.value.trim();
+    if (!name) return;
+    const cur = state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'];
+    if (name === 'ทั้งหมด' || cur.includes(name)) return alert('มีหมวดใหญ่นี้อยู่แล้วครับ');
+    try {
+      await setDoc(doc(db, 'settings', 'shop'), { macroCategories: [...cur, name] }, { merge: true });
+      input.value = '';
+    } catch (err) {
+      alert('เพิ่มหมวดใหญ่ไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  async renameMacroCategory(idx) {
+    const cur = state.settings.macroCategories || [];
+    const oldName = cur[idx];
+    if (!oldName) return;
+    const newName = prompt('เปลี่ยนชื่อหมวดใหญ่:', oldName)?.trim();
+    if (!newName || newName === oldName) return;
+    if (newName === 'ทั้งหมด' || cur.includes(newName)) return alert('ชื่อหมวดใหญ่ซ้ำครับ');
+    try {
+      const next = [...cur];
+      next[idx] = newName;
+      await setDoc(doc(db, 'settings', 'shop'), { macroCategories: next }, { merge: true });
+      for (const p of state.products.filter(p => (p.macroCategory || 'อาหารและขนม') === oldName)) {
+        await updateDoc(doc(db, 'products', p.id), { macroCategory: newName });
+      }
+    } catch (err) {
+      alert('เปลี่ยนชื่อไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  async deleteMacroCategory(idx) {
+    const cur = state.settings.macroCategories || [];
+    if (cur.length <= 1) return alert('ต้องเหลือหมวดใหญ่อย่างน้อย 1 หมวดครับ');
+    const target = cur[idx];
+    const next = cur.filter((_, i) => i !== idx);
+    const fallback = next.includes('อื่นๆ') ? 'อื่นๆ' : next[0];
+    if (!confirm(`ลบหมวดใหญ่ "${target}"? (สินค้าในหมวดนี้จะถูกย้ายไปที่ "${fallback}")`)) return;
+    try {
+      await setDoc(doc(db, 'settings', 'shop'), { macroCategories: next }, { merge: true });
+      for (const p of state.products.filter(p => (p.macroCategory || 'อาหารและขนม') === target)) {
+        await updateDoc(doc(db, 'products', p.id), { macroCategory: fallback });
+      }
+    } catch (err) {
+      alert('ลบหมวดใหญ่ไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  // จัดการหมวดย่อย
   async addCategory(e) {
     e.preventDefault();
     const input = document.getElementById('new-cat-name');
@@ -742,7 +869,7 @@ export const adminManageActions = {
     }
   },
 
-  // จัดการสินค้า, ความจุ, ลดเป็นช่วง, Flash Sale, ตำแหน่งหน้าร้าน & ราคาทุน
+  // จัดการสินค้า
   togglePinOrderField() {
     const mode = document.getElementById('prod-display-mode')?.value || 'normal';
     const pinInput = document.getElementById('prod-pin-order');
@@ -801,6 +928,7 @@ export const adminManageActions = {
 
     const data = {
       name: document.getElementById('prod-name').value.trim(),
+      macroCategory: document.getElementById('prod-macro-category')?.value || 'อาหารและขนม',
       category: document.getElementById('prod-category').value,
       badge: document.getElementById('prod-badge').value,
       price: roundMoney(document.getElementById('prod-price').value),
@@ -816,6 +944,7 @@ export const adminManageActions = {
     };
     if (state.productImageDraft !== undefined) data.photoData = state.productImageDraft;
     else if (!id) data.photoData = '';
+    if (!id) data.createdAt = serverTimestamp();
 
     try {
       let prodId = id;
@@ -841,6 +970,18 @@ export const adminManageActions = {
     document.getElementById('prod-img-input').value = '';
     document.getElementById('prod-id').value = p.id;
     document.getElementById('prod-name').value = p.name;
+
+    const macroSel = document.getElementById('prod-macro-category');
+    if (macroSel) {
+      const mVal = p.macroCategory || 'อาหารและขนม';
+      if (![...macroSel.options].some(o => o.value === mVal)) {
+        const opt = document.createElement('option');
+        opt.value = mVal;
+        opt.textContent = `🗂️ ${mVal}`;
+        macroSel.appendChild(opt);
+      }
+      macroSel.value = mVal;
+    }
 
     const catSelect = document.getElementById('prod-category');
     if (![...catSelect.options].some(o => o.value === p.category)) {
@@ -917,22 +1058,22 @@ export const adminManageActions = {
   },
 
   async seedSampleProducts() {
-    if (!confirm('เพิ่มสินค้าตัวอย่าง 8 รายการ (รวมเซตคอมโบและถุงสุ่ม) ลงฐานข้อมูล?')) return;
+    if (!confirm('เพิ่มสินค้าตัวอย่าง 8 รายการ ลงฐานข้อมูล?')) return;
     const samples = [
-      { name: 'มาม่าหมูสับ (ซอง)', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, capacity: 6, displayMode: 'top', pinOrder: 99, icon: '🍜', description: '', photoData: '' },
-      { name: 'ไวไวรสปรุงสำเร็จ', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, capacity: 6, displayMode: 'normal', pinOrder: 99, icon: '🥢', description: '', photoData: '' },
-      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, capacity: 25, displayMode: 'top', pinOrder: 99, icon: '🥔', description: '', photoData: '' },
-      { name: 'เยลลี่พิซซ่า', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 5, cost: 3.5, stock: 30, capacity: 2, displayMode: 'normal', pinOrder: 99, icon: '🍕', description: '', photoData: '' },
-      { name: 'เซตแก้ง่วงคาบบ่าย', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, capacity: 25, displayMode: 'pin', pinOrder: 1, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
-      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, capacity: 25, displayMode: 'normal', pinOrder: 99, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
-      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '🖊️', description: '', photoData: '' },
-      { name: 'ลิควิดเทปลบคำผิด', category: 'เครื่องเขียน', badge: '💸 ราคาพิเศษ', price: 25, cost: 18, stock: 8, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '📎', description: '', photoData: '' }
+      { name: 'มาม่าหมูสับ (ซอง)', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, capacity: 6, displayMode: 'top', pinOrder: 99, icon: '🍜', description: '', photoData: '' },
+      { name: 'ไวไวรสปรุงสำเร็จ', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, capacity: 6, displayMode: 'normal', pinOrder: 99, icon: '🥢', description: '', photoData: '' },
+      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, capacity: 25, displayMode: 'top', pinOrder: 99, icon: '🥔', description: '', photoData: '' },
+      { name: 'เยลลี่พิซซ่า', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 5, cost: 3.5, stock: 30, capacity: 2, displayMode: 'normal', pinOrder: 99, icon: '🍕', description: '', photoData: '' },
+      { name: 'เซตแก้ง่วงคาบบ่าย', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, capacity: 25, displayMode: 'pin', pinOrder: 1, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
+      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, capacity: 25, displayMode: 'normal', pinOrder: 99, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
+      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '🖊️', description: '', photoData: '' },
+      { name: 'ลิควิดเทปลบคำผิด', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '💸 ราคาพิเศษ', price: 25, cost: 18, stock: 8, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '📎', description: '', photoData: '' }
     ];
     try {
       const costUpdates = {};
       for (const item of samples) {
         const { cost, ...prodData } = item;
-        const ref = await addDoc(collection(db, 'products'), prodData);
+        const ref = await addDoc(collection(db, 'products'), { ...prodData, createdAt: serverTimestamp() });
         costUpdates[ref.id] = cost;
       }
       await setDoc(doc(db, 'settings', 'costs'), costUpdates, { merge: true });
@@ -969,6 +1110,7 @@ export const adminManageActions = {
     e.preventDefault();
     try {
       await setDoc(doc(db, 'settings', 'shop'), {
+        announcementText: (document.getElementById('set-announcement-text')?.value || '').trim(),
         theme: document.getElementById('set-shop-theme')?.value || 'default',
         shopName: document.getElementById('set-shop-name').value.trim(),
         pickupLocation: document.getElementById('set-pickup-location').value.trim(),

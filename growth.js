@@ -14,7 +14,6 @@ export function getEffectivePrice(p) {
 }
 
 // ---------- 2. ส่วนลดเป็นช่วงรายสินค้า (Tiered Bulk Discount) ----------
-// รูปแบบสตริงในช่องตั้งค่า: "3:10%, 5:20%" หรือ "3:2, 6:5"
 export function parseBulkTiers(raw) {
   if (Array.isArray(raw)) return raw;
   if (!raw || typeof raw !== 'string') return [];
@@ -152,7 +151,6 @@ export function renderCheckoutProgressBar(subtotal, cartItems) {
   const s = state.settings;
   const messages = [];
 
-  // โปรของแถมเข้ากระเป๋าตามยอด
   if (s.freeGiftEnabled && Number(s.freeGiftMinSpend || 0) > 0) {
     const giftProd = s.freeGiftProductId ? state.products.find(p => p.id === s.freeGiftProductId) : null;
     const giftLabel = giftProd ? giftProd.name : (s.freeGiftText || 'ของแถมพิเศษ');
@@ -168,7 +166,6 @@ export function renderCheckoutProgressBar(subtotal, cartItems) {
     });
   }
 
-  // โปรซื้อเหมา
   if (s.multiBuyEnabled && Number(s.multiBuyMinQty || 0) >= 2 && Number(s.multiBuyDiscount || 0) > 0) {
     const minQty = Number(s.multiBuyMinQty);
     const minItemPrice = Math.max(0, roundMoney(s.multiBuyMinItemPrice || 0));
@@ -191,7 +188,6 @@ export function renderCheckoutProgressBar(subtotal, cartItems) {
     });
   }
 
-  // ความคืบหน้าแต้มสะสม (เฉพาะโหมดปกติ)
   if (!state.expressMode && s.stampEnabled !== false) {
     const step = Math.max(1, roundMoney(s.stampBahtPerPoint || 20));
     const mod = roundMoney(subtotal % step);
@@ -273,8 +269,13 @@ export const growthActions = {
   openBudgetModal() {
     if (state.settings.budgetRandomizerEnabled === false) return;
     state.budgetDraft = [];
+    const sel = document.getElementById('budget-macro-select');
+    if (sel) {
+      const macros = state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'];
+      sel.innerHTML = ['ทั้งหมด', ...macros].map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m === 'ทั้งหมด' ? 'ทุกหมวดหมู่รวมกัน' : m)}</option>`).join('');
+    }
     document.getElementById('budget-result-box').innerHTML =
-      '<p class="text-center text-xs text-slate-400 py-6">กรอกงบด้านบนแล้วกดปุ่มสุ่มได้เลยครับ 🎲</p>';
+      '<p class="text-center text-xs text-slate-400 py-6">เลือกหมวดหมู่ กรอกงบด้านบน แล้วกดปุ่มสุ่มได้เลยครับ 🎲</p>';
     document.getElementById('budget-add-btn').classList.add('hidden');
     document.getElementById('budget-modal').classList.remove('hidden');
   },
@@ -289,8 +290,17 @@ export const growthActions = {
     const budget = roundMoney(input.value);
     if (budget <= 0) return alert('กรุณากรอกงบที่ต้องการก่อนครับ');
 
+    const selectedMacro = document.getElementById('budget-macro-select')?.value || 'ทั้งหมด';
+
     const available = state.products
-      .filter(p => p.stock > 0 && getEffectivePrice(p) <= budget)
+      .filter(p => {
+        if (p.stock <= 0 || getEffectivePrice(p) > budget) return false;
+        if (selectedMacro !== 'ทั้งหมด') {
+          const pMacro = p.macroCategory || 'อาหารและขนม';
+          if (pMacro !== selectedMacro) return false;
+        }
+        return true;
+      })
       .map(p => ({ ...p, effPrice: getEffectivePrice(p) }));
 
     const resBox = document.getElementById('budget-result-box');
@@ -299,7 +309,7 @@ export const growthActions = {
     if (!available.length) {
       state.budgetDraft = [];
       addBtn.classList.add('hidden');
-      resBox.innerHTML = `<p class="text-center text-xs text-rose-500 py-6">ไม่มีสินค้าที่ราคาไม่เกิน ฿${budget} ในสต็อกตอนนี้ครับ</p>`;
+      resBox.innerHTML = `<p class="text-center text-xs text-rose-500 py-6">ไม่มีสินค้าในหมวด "${escapeHtml(selectedMacro)}" ที่ราคาไม่เกิน ฿${budget} ในสต็อกตอนนี้ครับ</p>`;
       return;
     }
 

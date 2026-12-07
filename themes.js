@@ -1,4 +1,4 @@
-// ระบบธีมร้าน (ยิ่งใหญ่ขึ้น + รองรับปรับความละเอียดเอฟเฟกต์ 0-100% รายเครื่อง)
+// ระบบธีมร้าน (แก้สีปุ่มในเมนูตั้งค่าลูกค้าไม่ให้กลืนกับพื้นขาว + ปรับเอฟเฟกต์ 0-100%)
 export const THEMES = {
   default: {
     id: 'default',
@@ -46,7 +46,7 @@ export const THEMES = {
       }
       body[data-theme="christmas"] #header-shop-name { color: #fef3c7 !important; text-shadow: 0 1px 2px rgba(0,0,0,0.3); }
       body[data-theme="christmas"] #header-cutoff-note { color: #fde68a !important; }
-      body[data-theme="christmas"] header button:not(#member-login-btn):not(#express-enter-btn) {
+      body[data-theme="christmas"] header button:not(#member-login-btn):not(#express-enter-btn):not(.dropdown-item-btn) {
         background: rgba(255,255,255,0.16) !important;
         border-color: rgba(253,230,138,0.45) !important;
         color: #ffffff !important;
@@ -114,7 +114,7 @@ export const THEMES = {
       }
       body[data-theme="newyear"] #header-shop-name { color: #fef3c7 !important; }
       body[data-theme="newyear"] #header-cutoff-note { color: #c7d2fe !important; }
-      body[data-theme="newyear"] header button:not(#member-login-btn):not(#express-enter-btn) {
+      body[data-theme="newyear"] header button:not(#member-login-btn):not(#express-enter-btn):not(.dropdown-item-btn) {
         background: rgba(255,255,255,0.14) !important;
         border-color: rgba(251,191,36,0.45) !important;
         color: #ffffff !important;
@@ -163,7 +163,7 @@ export const THEMES = {
       }
       body[data-theme="valentine"] #header-shop-name { color: #ffffff !important; }
       body[data-theme="valentine"] #header-cutoff-note { color: #fce7f3 !important; }
-      body[data-theme="valentine"] header button:not(#member-login-btn):not(#express-enter-btn) {
+      body[data-theme="valentine"] header button:not(#member-login-btn):not(#express-enter-btn):not(.dropdown-item-btn) {
         background: rgba(255,255,255,0.18) !important;
         border-color: rgba(255,255,255,0.4) !important;
         color: #ffffff !important;
@@ -181,6 +181,14 @@ export const THEMES = {
 };
 
 const BASE_ANIMATION_CSS = `
+  #customer-settings-dropdown button {
+    background: transparent !important;
+    border-color: transparent !important;
+    color: #334155 !important;
+  }
+  #customer-settings-dropdown button:hover {
+    background: #f8fafc !important;
+  }
   @keyframes themeParticleFall {
     0% { transform: translateY(-10vh) translateX(0) rotate(0deg); opacity: 0; }
     12% { opacity: 0.9; }
@@ -222,7 +230,6 @@ export function applyShopTheme(themeId) {
   const effectPct = getThemeEffectLevel();
   const isMuted = effectPct === 0;
 
-  // หากลูกค้าปรับเอฟเฟกต์เป็น 0% จะปิดการตกแต่งธีมทั้งหมดกลับเป็นหน้าเรียบสบายตา
   const activeId = isMuted ? 'default' : cfg.id;
   document.body.setAttribute('data-theme', activeId);
 

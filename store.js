@@ -37,6 +37,7 @@ import { openImageCropper } from "./cropper.js";
 import {
   isFlashSaleActive,
   getEffectivePrice,
+  parseBulkTiers,
   getItemBulkDiscount,
   renderFlashSaleBanner,
   calculateMultiBuyDiscount,
@@ -66,7 +67,37 @@ function getSpecialTagRank(p) {
   return idx >= 0 ? idx : 99;
 }
 
+function hasPromo(p) {
+  return isFlashSaleActive(p) || parseBulkTiers(p?.bulkTiers).length > 0 || (p?.badge || '').includes('พิเศษ');
+}
+
 function sortProductsForStore(list, prioritizeSpecialTag = false) {
+  const sortMode = state.searchFilters?.sort || 'default';
+  if (sortMode !== 'default') {
+    return [...list].sort((a, b) => {
+      if (sortMode === 'price_asc') return getEffectivePrice(a) - getEffectivePrice(b);
+      if (sortMode === 'price_desc') return getEffectivePrice(b) - getEffectivePrice(a);
+      if (sortMode === 'newest') {
+        const tA = a.createdAt?.toMillis?.() || 0;
+        const tB = b.createdAt?.toMillis?.() || 0;
+        if (tA !== tB) return tB - tA;
+        return ((b.badge || '').includes('มาใหม่') ? 1 : 0) - ((a.badge || '').includes('มาใหม่') ? 1 : 0);
+      }
+      if (sortMode === 'oldest') {
+        const tA = a.createdAt?.toMillis?.() || 0;
+        const tB = b.createdAt?.toMillis?.() || 0;
+        return tA - tB;
+      }
+      if (sortMode === 'bestseller') {
+        const bA = (a.badge || '').includes('ขายดี') ? 1 : 0;
+        const bB = (b.badge || '').includes('ขายดี') ? 1 : 0;
+        if (bA !== bB) return bB - bA;
+        return Number(b.soldCount || 0) - Number(a.soldCount || 0);
+      }
+      return 0;
+    });
+  }
+
   return [...list].sort((a, b) => {
     if (prioritizeSpecialTag) {
       const tagA = getSpecialTagRank(a);
@@ -119,10 +150,33 @@ function buildProductCardHTML(p, { avail, isExp, wishlist, isShelf = false }) {
       </div>`
     : `<span class="font-bold text-xs sm:text-sm text-orange-600">฿${p.price}</span>`;
 
+  const restockVoters = Array.isArray(p.restockVoters) ? p.restockVoters : [];
+  const restockCount = Number(p.restockCount || restockVoters.length);
+  const votedRestock = !!state.user && restockVoters.includes(state.user.uid);
+
+  let actionBtnHtml = '';
+  if (out) {
+    actionBtnHtml = isExp
+      ? `<button disabled class="w-full py-1.5 rounded-xl bg-slate-100 text-slate-400 text-[10px] sm:text-xs font-medium">หมด</button>`
+      : `<button type="button" onclick="app.toggleRestockVote('${p.id}')" class="w-full py-1.5 rounded-xl text-[10px] sm:text-xs font-semibold transition truncate px-1 ${votedRestock ? 'bg-amber-500 text-white' : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'}">
+          ${votedRestock ? `✅ รอของ (${restockCount})` : `🔔 อยากได้!${restockCount > 0 ? ` (${restockCount})` : ''}`}
+        </button>`;
+  } else if (!avail.canOrder) {
+    actionBtnHtml = `<button disabled class="w-full py-1.5 rounded-xl bg-slate-100 text-slate-400 text-[10px] sm:text-xs font-medium truncate px-1">${avail.badgeText}</button>`;
+  } else if (inCart === 0) {
+    actionBtnHtml = `<button onclick="app.changeCart('${p.id}', 1)" class="w-full py-1.5 rounded-xl ${isFlash ? 'bg-rose-50 hover:bg-rose-600 text-rose-600' : 'bg-orange-50 hover:bg-orange-500 text-orange-600'} hover:text-white text-[11px] sm:text-xs font-semibold transition">+ ใส่ตะกร้า</button>`;
+  } else {
+    actionBtnHtml = `<div class="flex items-center justify-between ${isFlash ? 'bg-rose-600' : 'bg-orange-500'} text-white rounded-xl p-0.5">
+      <button onclick="app.changeCart('${p.id}', -1)" class="w-6 h-6 rounded-lg bg-white/20 font-bold text-xs">-</button>
+      <span class="font-bold text-xs">${inCart}</span>
+      <button onclick="app.changeCart('${p.id}', 1)" class="w-6 h-6 rounded-lg bg-white/20 font-bold text-xs">+</button>
+    </div>`;
+  }
+
   const sizeCls = isShelf ? 'w-[122px] sm:w-[144px] shrink-0' : '';
 
   return `
-    <div class="product-card ${sizeCls} rounded-2xl border p-2 flex flex-col justify-between gap-1.5 transition hover:shadow-sm ${cardTheme} ${out ? 'opacity-60' : ''}">
+    <div class="product-card ${sizeCls} rounded-2xl border p-2 flex flex-col justify-between gap-1.5 transition hover:shadow-sm ${cardTheme} ${out ? 'opacity-80' : ''}">
       <div ${clickAttr}>
         <div class="relative">
           ${renderProductMedia(p, 'aspect-square')}
@@ -135,16 +189,7 @@ function buildProductCardHTML(p, { avail, isExp, wishlist, isShelf = false }) {
         </div>
         ${ratingRow}
       </div>
-      ${out || !avail.canOrder
-        ? `<button disabled class="w-full py-1.5 rounded-xl bg-slate-100 text-slate-400 text-[10px] sm:text-xs font-medium truncate px-1">${out ? 'หมด' : avail.badgeText}</button>`
-        : inCart === 0
-          ? `<button onclick="app.changeCart('${p.id}', 1)" class="w-full py-1.5 rounded-xl ${isFlash ? 'bg-rose-50 hover:bg-rose-600 text-rose-600' : 'bg-orange-50 hover:bg-orange-500 text-orange-600'} hover:text-white text-[11px] sm:text-xs font-semibold transition">+ ใส่ตะกร้า</button>`
-          : `<div class="flex items-center justify-between ${isFlash ? 'bg-rose-600' : 'bg-orange-500'} text-white rounded-xl p-0.5">
-              <button onclick="app.changeCart('${p.id}', -1)" class="w-6 h-6 rounded-lg bg-white/20 font-bold text-xs">-</button>
-              <span class="font-bold text-xs">${inCart}</span>
-              <button onclick="app.changeCart('${p.id}', 1)" class="w-6 h-6 rounded-lg bg-white/20 font-bold text-xs">+</button>
-            </div>`
-      }
+      ${actionBtnHtml}
     </div>`;
 }
 
@@ -157,7 +202,7 @@ function canDeleteOwnRequest(r, myUid) {
   return true;
 }
 
-// ---------- ควบคุมหน้าตาโหมดสั่งด่วน (Express / Guest Mode) ----------
+// ---------- ควบคุมหน้าตาโหมดสั่งด่วน ----------
 export function applyExpressModeUI() {
   const isExp = !!state.expressMode;
   if (isExp && state.selectedCategory === '❤️ ของโปรด') {
@@ -183,13 +228,27 @@ export function applyExpressModeUI() {
   }
 
   updateMemberHeaderUI();
+  renderMacroCategories();
   renderCategories();
   renderMyOrders();
   window.app?.renderProducts();
   updateCartBar();
 }
 
-// ---------- แสดงผลหมวดหมู่หน้าร้าน, กล่องรีเควสต์ และสรุปยอดหน้าชำระเงิน ----------
+// ---------- แสดงผลหมวดใหญ่ & หมวดย่อยหน้าร้าน ----------
+export function renderMacroCategories() {
+  const macros = ['ทั้งหมด', ...(state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'])];
+  if (!macros.includes(state.selectedMacroCategory)) state.selectedMacroCategory = 'ทั้งหมด';
+  const el = document.getElementById('macro-category-tabs');
+  if (!el) return;
+  el.innerHTML = macros.map((m, idx) => `
+    <button onclick="app.selectMacroCategory(${idx})"
+      class="px-3.5 py-1.5 rounded-xl text-xs font-semibold shrink-0 transition ${state.selectedMacroCategory === m ? 'bg-orange-500 text-white shadow-sm' : 'bg-orange-50/70 text-orange-800 border border-orange-200 hover:bg-orange-100'}">
+      ${m === 'ทั้งหมด' ? '🗂️ ทุกหมวดใหญ่' : escapeHtml(m)}
+    </button>
+  `).join('');
+}
+
 export function renderCategories() {
   const wishlist = getUserWishlist();
   const catSet = new Set([
@@ -299,50 +358,25 @@ function refreshCheckoutSummary() {
   renderCheckoutProgressBar(subtotal, cartItems);
   renderCheckoutAddons();
 
-  // 1. ส่วนลดซื้อหลายชิ้นรายสินค้า + ส่วนลดซื้อเหมา
   const afterItemBulk = roundMoney(Math.max(0, subtotal - itemBulkDiscount));
   const multiBuyDiscount = calculateMultiBuyDiscount(cartItems, afterItemBulk);
   const afterMultiBuy = roundMoney(Math.max(0, afterItemBulk - multiBuyDiscount));
 
-  // 2. ส่วนลดจากโค้ด (ปิดในโหมดสั่งด่วน)
   let couponDiscount = 0;
   if (isExp) {
     state.appliedCoupon = null;
-    state.useStampDiscount = false;
   } else if (state.appliedCoupon) {
     const minSpend = Number(state.appliedCoupon.minSpend || 0);
     if (subtotal < minSpend) state.appliedCoupon = null;
     else couponDiscount = calculateCouponDiscount(state.appliedCoupon, afterMultiBuy);
   }
-  const afterCoupon = roundMoney(Math.max(0, afterMultiBuy - couponDiscount));
+  const finalTotal = roundMoney(Math.max(0, afterMultiBuy - couponDiscount));
 
-  // 3. แลกแต้มสะสม (ปิดในโหมดสั่งด่วน)
-  const stampEnabled = !isExp && state.settings.stampEnabled !== false;
-  const target = Math.max(1, Number(state.settings.stampRedeemTarget || 10));
-  const reward = Math.max(0.01, roundMoney(state.settings.stampRedeemDiscount || 15));
-  const userStamps = Math.max(0, Number(state.userProfile?.stamps || 0));
-  const canRedeem = stampEnabled && userStamps >= target && afterCoupon > 0;
+  // ซ่อนกล่องแลกแต้มตรงหน้าตะกร้า (ใช้ระบบกดรับโค้ดเข้ากระเป๋าแทน)
+  document.getElementById('checkout-stamp-box')?.classList.add('hidden');
+  state.useStampDiscount = false;
 
-  const stampBox = document.getElementById('checkout-stamp-box');
-  const stampChk = document.getElementById('checkout-stamp-checkbox');
-  if (stampBox && stampChk) {
-    if (canRedeem) {
-      stampBox.classList.remove('hidden');
-      document.getElementById('checkout-stamp-title').textContent = `🎫 ใช้ ${target} ดวง แลกส่วนลด ฿${reward}`;
-      document.getElementById('checkout-stamp-desc').textContent = `คุณมี ${userStamps} ดวง (ใช้แล้วจะเหลือ ${userStamps - target} ดวง)`;
-      stampChk.checked = !!state.useStampDiscount;
-    } else {
-      stampBox.classList.add('hidden');
-      state.useStampDiscount = false;
-      stampChk.checked = false;
-    }
-  }
-
-  const stampDiscount = (canRedeem && state.useStampDiscount) ? roundMoney(Math.min(afterCoupon, reward)) : 0;
-  const finalTotal = roundMoney(Math.max(0, afterCoupon - stampDiscount));
-
-  // แสดงแถวสรุปยอด
-  const hasAnyDiscount = itemBulkDiscount > 0 || multiBuyDiscount > 0 || couponDiscount > 0 || stampDiscount > 0;
+  const hasAnyDiscount = itemBulkDiscount > 0 || multiBuyDiscount > 0 || couponDiscount > 0;
   document.getElementById('checkout-subtotal-row').classList.toggle('hidden', !hasAnyDiscount);
   if (hasAnyDiscount) document.getElementById('checkout-subtotal').textContent = `฿${subtotal.toLocaleString()}`;
 
@@ -371,17 +405,10 @@ function refreshCheckoutSummary() {
     discRow.classList.add('hidden');
   }
 
-  const stampDiscRow = document.getElementById('checkout-stamp-discount-row');
-  if (stampDiscount > 0) {
-    stampDiscRow.classList.remove('hidden');
-    document.getElementById('checkout-stamp-discount-label').textContent = `แลกแต้มสะสม (${target} ดวง)`;
-    document.getElementById('checkout-stamp-discount').textContent = `-฿${stampDiscount.toLocaleString()}`;
-  } else {
-    stampDiscRow.classList.add('hidden');
-  }
-
+  document.getElementById('checkout-stamp-discount-row')?.classList.add('hidden');
   document.getElementById('checkout-total').textContent = `฿${finalTotal.toLocaleString()}`;
 
+  const stampEnabled = !isExp && state.settings.stampEnabled !== false;
   const earnNote = document.getElementById('checkout-earn-stamps-note');
   if (earnNote) {
     const earn = calculateEarnedStamps(finalTotal);
@@ -459,10 +486,17 @@ export const storeActions = {
     renderAllCalendars();
   },
 
-  toggleStampRedeem(checked) {
-    if (state.expressMode) return;
-    state.useStampDiscount = !!checked;
+  toggleStampRedeem() {
+    state.useStampDiscount = false;
     refreshCheckoutSummary();
+  },
+
+  // หมวดใหญ่ & ตัวกรองค้นหา
+  selectMacroCategory(idx) {
+    const macros = ['ทั้งหมด', ...(state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'])];
+    state.selectedMacroCategory = macros[idx] || 'ทั้งหมด';
+    renderMacroCategories();
+    this.renderProducts();
   },
 
   selectCategoryByIndex(idx) {
@@ -471,23 +505,92 @@ export const storeActions = {
     this.renderProducts();
   },
 
+  toggleSearchFilterPanel() {
+    document.getElementById('search-filter-panel')?.classList.toggle('hidden');
+  },
+
+  applySearchFilters() {
+    state.searchFilters = {
+      sort: document.getElementById('filter-sort')?.value || 'default',
+      minPrice: document.getElementById('filter-min-price')?.value || '',
+      maxPrice: document.getElementById('filter-max-price')?.value || '',
+      promoOnly: !!document.getElementById('filter-promo-only')?.checked
+    };
+    this.renderProducts();
+  },
+
+  resetSearchFilters() {
+    state.searchFilters = { sort: 'default', minPrice: '', maxPrice: '', promoOnly: false };
+    const sEl = document.getElementById('filter-sort');
+    const minEl = document.getElementById('filter-min-price');
+    const maxEl = document.getElementById('filter-max-price');
+    const pEl = document.getElementById('filter-promo-only');
+    if (sEl) sEl.value = 'default';
+    if (minEl) minEl.value = '';
+    if (maxEl) maxEl.value = '';
+    if (pEl) pEl.checked = false;
+    this.renderProducts();
+  },
+
+  // ปุ่มอยากได้! เตือนเมื่อของเข้า (Restock Demand)
+  async toggleRestockVote(prodId) {
+    if (state.expressMode) return;
+    if (!state.user) {
+      alert('กรุณาเข้าสู่ระบบสมาชิกก่อนกดแจ้งเตือนของเข้าครับ');
+      this.openMemberAuth();
+      return;
+    }
+    const pRef = doc(db, 'products', prodId);
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(pRef);
+        if (!snap.exists()) return;
+        const voters = Array.isArray(snap.data().restockVoters) ? [...snap.data().restockVoters] : [];
+        const idx = voters.indexOf(state.user.uid);
+        if (idx >= 0) voters.splice(idx, 1);
+        else voters.push(state.user.uid);
+        tx.update(pRef, { restockVoters: voters, restockCount: voters.length });
+      });
+    } catch (err) {
+      alert('บันทึกไม่สำเร็จ: ' + err.message);
+    }
+  },
+
   renderProducts() {
     renderFlashSaleBanner();
 
     const kw = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
     const isExp = !!state.expressMode;
     const wishlist = isExp ? [] : getUserWishlist();
+    const f = state.searchFilters || { sort: 'default', minPrice: '', maxPrice: '', promoOnly: false };
+    const minP = f.minPrice !== '' ? Number(f.minPrice) : null;
+    const maxP = f.maxPrice !== '' ? Number(f.maxPrice) : null;
 
     const filtered = state.products.filter(p => {
+      if (state.selectedMacroCategory !== 'ทั้งหมด') {
+        const pMacro = p.macroCategory || 'อาหารและขนม';
+        if (pMacro !== state.selectedMacroCategory) return false;
+      }
+
       let matchCat = true;
       if (!isExp && state.selectedCategory === '❤️ ของโปรด') matchCat = wishlist.includes(p.id);
       else if (state.selectedCategory !== 'ทั้งหมด') matchCat = p.category === state.selectedCategory;
+      if (!matchCat) return false;
 
-      const matchKw = !kw ||
-        (p.name || '').toLowerCase().includes(kw) ||
-        (p.description || '').toLowerCase().includes(kw) ||
-        (p.badge || '').toLowerCase().includes(kw);
-      return matchCat && matchKw;
+      if (kw) {
+        const matchKw =
+          (p.name || '').toLowerCase().includes(kw) ||
+          (p.description || '').toLowerCase().includes(kw) ||
+          (p.badge || '').toLowerCase().includes(kw);
+        if (!matchKw) return false;
+      }
+
+      const effPrice = getEffectivePrice(p);
+      if (minP !== null && !Number.isNaN(minP) && effPrice < minP) return false;
+      if (maxP !== null && !Number.isNaN(maxP) && effPrice > maxP) return false;
+      if (f.promoOnly && !hasPromo(p)) return false;
+
+      return true;
     });
 
     const container = document.getElementById('products-grid');
@@ -496,7 +599,7 @@ export const storeActions = {
     if (!filtered.length) {
       container.innerHTML = state.selectedCategory === '❤️ ของโปรด'
         ? '<div class="text-center py-12 text-slate-400 text-sm">ยังไม่มีของโปรดครับ กดปุ่ม 🤍 ที่มุมขวาบนของสินค้าเพื่อเซฟเก็บไว้ได้เลย!</div>'
-        : '<div class="text-center py-12 text-slate-400 text-sm">ไม่พบสินค้าในหมวดนี้</div>';
+        : '<div class="text-center py-12 text-slate-400 text-sm">ไม่พบสินค้าที่ตรงกับเงื่อนไขการค้นหา</div>';
       return;
     }
 
@@ -504,9 +607,11 @@ export const storeActions = {
     const gridCls = 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-2.5';
     const cardOpts = { avail, isExp, wishlist };
 
-    const showShelves = state.selectedCategory === 'ทั้งหมด' && !kw;
+    const hasActiveFilter = f.sort !== 'default' || f.minPrice !== '' || f.maxPrice !== '' || f.promoOnly;
+    const showShelves = state.selectedCategory === 'ทั้งหมด' && state.selectedMacroCategory === 'ทั้งหมด' && !kw && !hasActiveFilter;
+
     if (!showShelves) {
-      const sortedCat = sortProductsForStore(filtered, true);
+      const sortedCat = sortProductsForStore(filtered, f.sort === 'default');
       container.innerHTML = `<div class="${gridCls}">${sortedCat.map(p => buildProductCardHTML(p, cardOpts)).join('')}</div>`;
       return;
     }
@@ -722,9 +827,6 @@ export const storeActions = {
     document.getElementById('coupon-clear-btn').classList.add('hidden');
     document.getElementById('coupon-status').classList.add('hidden');
 
-    const stampChk = document.getElementById('checkout-stamp-checkbox');
-    if (stampChk) stampChk.checked = false;
-
     const pickupLoc = state.settings.pickupLocation || 'ห้อง ม.5/1';
     document.getElementById('checkout-modal-title').textContent = isExp ? '⚡ สั่งด่วน & ชำระเงิน' : '🛒 สรุปรายการ & ชำระเงิน';
     document.getElementById('checkout-member-box').classList.toggle('hidden', isExp);
@@ -885,16 +987,11 @@ export const storeActions = {
       const noteVal = isExp ? '' : document.getElementById('cust-note').value.trim();
       const pickupVal = state.settings.pickupLocation || 'ห้อง ม.5/1';
       const couponId = isExp ? null : (state.appliedCoupon?.id || null);
-      const wantRedeemStamps = !isExp && !!state.useStampDiscount && state.settings.stampEnabled !== false;
-      const stampTarget = Math.max(1, Number(state.settings.stampRedeemTarget || 10));
-      const stampReward = Math.max(0.01, roundMoney(state.settings.stampRedeemDiscount || 15));
 
       let finalSubtotal = 0;
       let finalItemBulkDiscount = 0;
       let finalMultiBuyDiscount = 0;
       let finalDiscount = 0;
-      let finalStampDiscount = 0;
-      let finalStampsUsed = 0;
       let finalTotal = 0;
       let giftedToBagName = '';
       let savedOrderItems = [];
@@ -927,17 +1024,12 @@ export const storeActions = {
         }
 
         let userRef = null;
-        let curUserStamps = 0;
         let curUserBag = [];
         if (!isExp && state.user) {
           userRef = doc(db, 'users', state.user.uid);
           const uSnap = await tx.get(userRef);
           if (uSnap.exists()) {
-            curUserStamps = Number(uSnap.data().stamps || 0);
             curUserBag = Array.isArray(uSnap.data().bag) ? [...uSnap.data().bag] : [];
-          }
-          if (wantRedeemStamps && curUserStamps < stampTarget) {
-            throw new Error(`แต้มสะสมไม่พอครับ (ต้องการ ${stampTarget} ดวง แต่มี ${curUserStamps} ดวง)`);
           }
         }
 
@@ -979,19 +1071,19 @@ export const storeActions = {
           finalDiscount = calculateCouponDiscount(couponData, afterMultiBuy);
         }
 
-        const afterCoupon = roundMoney(Math.max(0, afterMultiBuy - finalDiscount));
-        if (wantRedeemStamps && afterCoupon > 0) {
-          finalStampDiscount = roundMoney(Math.min(afterCoupon, stampReward));
-          finalStampsUsed = stampTarget;
-        }
-        finalTotal = roundMoney(Math.max(0, afterCoupon - finalStampDiscount));
+        finalTotal = roundMoney(Math.max(0, afterMultiBuy - finalDiscount));
         if (finalTotal > 0 && !state.slipBase64) throw new Error('กรุณาแนบรูปสลิปโอนเงินก่อนครับ');
         savedOrderItems = orderItems;
 
-        // ส่งของแถมเข้ากระเป๋าลูกค้า (ยังไม่ตัดสต็อก)
-        const userUpdates = {};
-        if (finalStampsUsed > 0) userUpdates.stamps = curUserStamps - finalStampsUsed;
+        let bagChanged = false;
+        // ลบโค้ดแบบใช้ครั้งเดียวออกจากกระเป๋าเมื่อลูกค้าใช้แล้ว
+        if (couponId && curUserBag.length) {
+          const beforeLen = curUserBag.length;
+          curUserBag = curUserBag.filter(it => !(it.type === 'coupon' && it.code === couponId && (it.singleUse || Number(couponData?.maxUses || 0) === 1)));
+          if (curUserBag.length !== beforeLen) bagChanged = true;
+        }
 
+        // ส่งของแถมเข้ากระเป๋าลูกค้า
         if (!isExp && userRef && state.settings.freeGiftEnabled && finalSubtotal >= Number(state.settings.freeGiftMinSpend || 0)) {
           const giftProd = state.settings.freeGiftProductId
             ? state.products.find(p => p.id === state.settings.freeGiftProductId)
@@ -1007,7 +1099,7 @@ export const storeActions = {
               note: `ของแถมจากออเดอร์ ${orderCode}`,
               createdAtMs: Date.now()
             });
-            userUpdates.bag = curUserBag;
+            bagChanged = true;
           }
         }
 
@@ -1022,7 +1114,7 @@ export const storeActions = {
           tx.set(statRef, { orderCount: 1, itemCount: orderTotalQty, capacityCount: orderTotalCapacity });
         }
         if (couponRef && couponData) tx.update(couponRef, { usedCount: Number(couponData.usedCount || 0) + 1 });
-        if (userRef && Object.keys(userUpdates).length > 0) tx.update(userRef, userUpdates);
+        if (userRef && bagChanged) tx.update(userRef, { bag: curUserBag });
 
         const orderRef = doc(collection(db, 'orders'));
         tx.set(orderRef, {
@@ -1046,8 +1138,8 @@ export const storeActions = {
           multiBuyDiscount: finalMultiBuyDiscount,
           discount: finalDiscount,
           couponCode: couponId || '',
-          stampDiscount: finalStampDiscount,
-          stampsUsed: finalStampsUsed,
+          stampDiscount: 0,
+          stampsUsed: 0,
           stampsAwarded: 0,
           total: finalTotal,
           slipData: finalTotal > 0 ? state.slipBase64 : '',
@@ -1067,8 +1159,7 @@ export const storeActions = {
           giftedToBagName ? `🎒 ได้รับของแถมเข้ากระเป๋า: ${giftedToBagName}` : '',
           finalItemBulkDiscount > 0 ? `ลดหลายชิ้น (-฿${finalItemBulkDiscount})` : '',
           finalMultiBuyDiscount > 0 ? `ซื้อเหมา (-฿${finalMultiBuyDiscount})` : '',
-          finalDiscount > 0 ? `ใช้โค้ด ${couponId} (-฿${finalDiscount})` : '',
-          finalStampDiscount > 0 ? `แลกแต้ม ${finalStampsUsed} ดวง (-฿${finalStampDiscount})` : ''
+          finalDiscount > 0 ? `ใช้โค้ด ${couponId} (-฿${finalDiscount})` : ''
         ].filter(Boolean).join(' · ');
         sendDiscordNotification(state.discordWebhookUrl, {
           shopName: state.settings.shopName,
@@ -1097,7 +1188,7 @@ export const storeActions = {
       this.renderProducts();
       updateCartBar();
 
-      const totalSaved = roundMoney(finalItemBulkDiscount + finalMultiBuyDiscount + finalDiscount + finalStampDiscount);
+      const totalSaved = roundMoney(finalItemBulkDiscount + finalMultiBuyDiscount + finalDiscount);
       document.getElementById('success-express-warning')?.classList.toggle('hidden', !isExp);
       document.getElementById('success-pickup-note').textContent = isExp
         ? `มารับของวัน ${formatThaiDate(chosenDeliveryDate)} ที่ ${pickupVal} ได้เลยครับ`

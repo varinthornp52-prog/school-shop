@@ -20,6 +20,7 @@ import {
 } from "./member.js";
 import {
   applyExpressModeUI,
+  renderMacroCategories,
   renderCategories,
   renderRequestsModal,
   storeActions
@@ -32,6 +33,7 @@ import {
 } from "./admin-orders.js";
 import {
   applySettingsToUI,
+  renderAdminMacroCategories,
   renderAdminCategories,
   renderAdminRequests,
   renderAdminDashboard,
@@ -102,7 +104,6 @@ renderStampWidgets();
 renderLeaderboardSidebar();
 applyExpressModeUI();
 
-// จัดระยะคั่น 2 แถวของแถบสินค้าพิเศษใหม่เมื่อหมุนจอหรือย่อ-ขยายหน้าต่าง
 let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
@@ -152,7 +153,7 @@ onSnapshot(collection(db, 'leaderboardPrivacy'), (snap) => {
   }
 });
 
-// ฟังรายการรีเควสต์ของที่อยากกิน (เก็บทั้งหมดไว้ดูประวัติ + กรองรายการที่ยังไม่ถูกลบแสดงหน้าร้าน)
+// ฟังรายการรีเควสต์ของที่อยากกิน
 onSnapshot(collection(db, 'requests'), (snap) => {
   const all = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
@@ -171,7 +172,7 @@ onSnapshot(collection(db, 'requests'), (snap) => {
   }
 });
 
-// ฟังค่าตั้งค่าร้าน, ธีมเทศกาล, โปรโมชัน, ความจุ, สะสมแต้ม และวันงดจัดส่ง
+// ฟังค่าตั้งค่าร้าน, ประกาศด่วน, ธีมเทศกาล, หมวดใหญ่/ย่อย, โปรโมชัน และความจุ
 onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   if (snap.exists()) {
     const data = snap.data();
@@ -181,11 +182,16 @@ onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
       closedDeliveryDates: Array.isArray(data.closedDeliveryDates) ? data.closedDeliveryDates : [],
       categories: Array.isArray(data.categories) && data.categories.length > 0
         ? data.categories
-        : state.settings.categories
+        : state.settings.categories,
+      macroCategories: Array.isArray(data.macroCategories) && data.macroCategories.length > 0
+        ? data.macroCategories
+        : state.settings.macroCategories
     };
   }
   applySettingsToUI();
+  renderMacroCategories();
   renderCategories();
+  renderAdminMacroCategories();
   renderAdminCategories();
 });
 
@@ -194,7 +200,9 @@ onSnapshot(collection(db, 'products'), (snap) => {
   state.products = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
     .sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || (a.name || '').localeCompare(b.name || '', 'th'));
+  renderMacroCategories();
   renderCategories();
+  renderAdminMacroCategories();
   renderAdminCategories();
   window.app.renderProducts();
   renderAdminStock();
@@ -239,7 +247,6 @@ onAuthStateChanged(auth, (user) => {
 
   applyExpressModeUI();
 
-  // ฟังข้อมูลโปรไฟล์ + กระเป๋าของฉัน (Bag)
   state.unsubs.profile = onSnapshot(doc(db, 'users', state.user.uid), (snap) => {
     state.userProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
     updateMemberHeaderUI();
@@ -263,13 +270,11 @@ onAuthStateChanged(auth, (user) => {
     }
   });
 
-  // ฟังแชทติดต่อแอดมินของตัวเอง
   state.unsubs.myChat = onSnapshot(doc(db, 'chats', state.user.uid), (snap) => {
     state.myChat = snap.exists() ? { id: snap.id, ...snap.data() } : { messages: [] };
     renderCustomerChat();
   });
 
-  // ฟังออเดอร์ของตัวเอง
   const myQ = query(collection(db, 'orders'), where('userId', '==', state.user.uid));
   state.unsubs.myOrders = onSnapshot(myQ, (snap) => {
     state.myOrders = snap.docs

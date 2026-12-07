@@ -11,7 +11,9 @@ import {
 } from "./calendar.js";
 import {
   state,
+  statusMap,
   reqStatusMap,
+  roundMoney,
   renderAvatarContent,
   renderProductThumb,
   getShopAvailability
@@ -21,15 +23,26 @@ import { getThemeEffectLevel, setThemeEffectLevel } from "./themes.js";
 // ---------- 1. ข้อมูล Update Log ----------
 export const UPDATE_LOGS = [
   {
-    version: 'v2.5',
+    version: 'v2.6',
     date: '7 ธ.ค. 2569',
     badge: 'ล่าสุด',
+    items: [
+      '🎫 สะสมดาวครบ 10 ดวง กดรับโค้ดส่วนลดแบบใช้ครั้งเดียวเข้ากระเป๋า (🎒) แล้วเริ่มสะสมรอบใหม่ได้ทันที',
+      '🎛️ เพิ่มตัวกรองค้นหาสินค้า (เรียงราคา, ใหม่สุด/เก่าสุด, ขายดีสุด, ช่วงราคา และเฉพาะสินค้ามีโปรโมชัน)',
+      '🗂️ เพิ่มหมวดใหญ่ (เช่น อาหารและขนม, ของใช้ส่วนตัว, อาหารสัตว์) และเลือกหมวดตอนสุ่มตามงบได้',
+      '🔔 เพิ่มปุ่ม "อยากได้! เตือนเมื่อของเข้า" สำหรับสินค้าหมดสต็อก, แถบประกาศด่วนหน้าร้าน และบัตรรับของ (Pickup Pass)',
+      '🛠️ อัปเกรดหลังบ้าน: การ์ดสินค้าพร้อมรูปในหน้าออเดอร์, เช็กลิสต์จัดของรายถุง และแจ้งเตือนสต็อกใกล้หมด'
+    ]
+  },
+  {
+    version: 'v2.5',
+    date: '7 ธ.ค. 2569',
+    badge: '',
     items: [
       '🎒 เพิ่มระบบ "กระเป๋าของฉัน" เก็บของแถมและโค้ดส่วนลด กดเลือกวันจัดส่งของแถมได้เองเมื่อพร้อม',
       '💬 เพิ่มแชทติดต่อแอดมิน 1 ต่อ 1 บันทึกประวัติครบ แสดงเวลาและสถานะ "อ่านแล้ว"',
       '⚙️ เปลี่ยนปุ่มฟันเฟืองเป็นเมนูตั้งค่าลูกค้า (คู่มือการใช้งาน, ประวัติรีเควสต์, ปรับความละเอียดธีม 0–100%)',
-      '📦 ปรับโควตารายวันเป็นระบบ "ความจุ" ตามขนาดสินค้าจริง และเพิ่มส่วนลดแบบเป็นช่วงรายสินค้า',
-      '🆕 เพิ่มหน้าต่าง Update Log และอัปเกรดธีมเทศกาลให้จัดเต็มยิ่งขึ้น'
+      '📦 ปรับโควตารายวันเป็นระบบ "ความจุ" ตามขนาดสินค้าจริง และเพิ่มส่วนลดแบบเป็นช่วงรายสินค้า'
     ]
   },
   {
@@ -49,14 +62,6 @@ export const UPDATE_LOGS = [
     items: [
       '✂️ เพิ่มตัวจัดกรอบรูปสี่เหลี่ยม 1:1 สำหรับสินค้า/รีเควสต์ และกรอบวงกลมสำหรับโปรไฟล์',
       '💰 รองรับการตั้งราคาและคำนวณยอดทศนิยม 2 ตำแหน่งทุกจุด'
-    ]
-  },
-  {
-    version: 'v2.2',
-    date: '4 ธ.ค. 2569',
-    badge: '',
-    items: [
-      '⚡ เพิ่มโหมดสั่งด่วน (ไม่ต้องสมัครสมาชิก) และระบบยกเลิกออเดอร์พร้อมขอคืนเงิน/แนบสลิปคืนเงิน'
     ]
   }
 ];
@@ -90,7 +95,7 @@ export function renderBagModal() {
       <div class="text-center py-10 space-y-2 text-slate-400">
         <div class="text-4xl">🎒</div>
         <p class="text-sm font-medium text-slate-600">กระเป๋าของคุณยังว่างอยู่ครับ</p>
-        <p class="text-xs">ของแถมจากการสั่งครบยอด หรือโค้ดส่วนลดพิเศษจากแอดมินจะถูกเก็บไว้ที่นี่</p>
+        <p class="text-xs">ของแถมจากการสั่งครบยอด หรือโค้ดส่วนลดจากแต้มสะสม/แอดมินจะถูกเก็บไว้ที่นี่</p>
       </div>`;
     return;
   }
@@ -134,7 +139,7 @@ export function renderBagModal() {
             <div class="w-12 h-12 rounded-xl bg-orange-50 border border-orange-100 flex items-center justify-center text-2xl shrink-0">🎟️</div>
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">โค้ดส่วนลด</span>
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-100 text-orange-700">${item.singleUse ? 'ใช้ได้ 1 ครั้ง' : 'โค้ดส่วนลด'}</span>
                 <span class="font-bold text-sm text-slate-900 tracking-wide">${escapeHtml(item.code || '')}</span>
               </div>
               <p class="text-xs text-slate-500 mt-0.5">${escapeHtml(item.note || item.name || 'ใช้กรอกเป็นส่วนลดในหน้าชำระเงิน')}</p>
@@ -215,7 +220,6 @@ export function renderAdminChatUI() {
   const chatMap = {};
   (state.allChats || []).forEach(c => { chatMap[c.id] = c; });
 
-  // รวมสมาชิกทั้งหมด (แม้ยังไม่เคยทักแชทมาก็ค้นหาเพื่อทักได้)
   const users = state.members
     .filter(m =>
       !kw ||
@@ -250,7 +254,6 @@ export function renderAdminChatUI() {
       }).join('')
     : '<p class="text-center text-xs text-slate-400 py-6">ไม่พบรายชื่อสมาชิก</p>';
 
-  // อัปเดตจุดแจ้งเตือนแชทที่ยังไม่อ่านบนปุ่มของแอดมิน
   const totalUnread = (state.allChats || []).reduce((sum, c) => {
     const msgs = c.messages || [];
     return sum + msgs.filter(x => x.sender === 'user' && Number(x.createdAtMs || 0) > Number(c.lastReadByAdminMs || 0)).length;
@@ -261,7 +264,6 @@ export function renderAdminChatUI() {
     badge.classList.toggle('hidden', totalUnread === 0);
   }
 
-  // เรนเดอร์ห้องแชทที่เลือกอยู่
   const msgBox = document.getElementById('admin-chat-messages');
   const titleEl = document.getElementById('admin-chat-active-title');
   const formEl = document.getElementById('admin-chat-form');
@@ -292,15 +294,101 @@ export function renderAdminChatUI() {
 
 // ---------- 4. คำสั่งทั้งหมดของ extras.js ----------
 export const extrasActions = {
-  // เมนูตั้งค่าลูกค้า (ปุ่มฟันเฟือง)
   toggleCustomerSettingsMenu() {
-    const menu = document.getElementById('customer-settings-dropdown');
-    if (!menu) return;
-    menu.classList.toggle('hidden');
+    document.getElementById('customer-settings-dropdown')?.classList.toggle('hidden');
   },
 
   closeCustomerSettingsMenu() {
     document.getElementById('customer-settings-dropdown')?.classList.add('hidden');
+  },
+
+  // กดรับโค้ดส่วนลดเข้ากระเป๋าเมื่อสะสมดาวครบ (ใช้ได้ 1 ครั้ง แล้วรีเซ็ตดาวรอบนี้)
+  async claimStampRewardToBag() {
+    if (!state.user || !state.userProfile) return;
+    if (state.settings.stampEnabled === false) return;
+    const target = Math.max(1, Number(state.settings.stampRedeemTarget || 10));
+    const reward = Math.max(0.01, roundMoney(state.settings.stampRedeemDiscount || 15));
+    const curStamps = Number(state.userProfile.stamps || 0);
+    if (curStamps < target) return alert(`คุณมี ${curStamps} ดวง (ต้องครบ ${target} ดวงจึงจะกดรับโค้ดได้ครับ)`);
+    if (!confirm(`ใช้ ${target} ดวง แลกรับโค้ดส่วนลด ฿${reward} (ใช้ได้ 1 ครั้ง) เก็บเข้ากระเป๋าของคุณ?`)) return;
+
+    const code = 'STMP-' + Math.random().toString(36).substring(2, 7).toUpperCase();
+    try {
+      await runTransaction(db, async (tx) => {
+        const userRef = doc(db, 'users', state.user.uid);
+        const uSnap = await tx.get(userRef);
+        if (!uSnap.exists()) throw new Error('ไม่พบข้อมูลสมาชิก');
+        const stamps = Number(uSnap.data().stamps || 0);
+        if (stamps < target) throw new Error('แต้มสะสมไม่พอแล้วครับ');
+        const curBag = Array.isArray(uSnap.data().bag) ? [...uSnap.data().bag] : [];
+        curBag.push({
+          id: 'stmp_' + Date.now(),
+          type: 'coupon',
+          code,
+          singleUse: true,
+          name: `โค้ดแลกแต้ม ลด ฿${reward}`,
+          note: `แลกจากแต้มสะสม ${target} ดวง (ลด ฿${reward} · ใช้ได้ 1 ครั้ง)`,
+          createdAtMs: Date.now()
+        });
+        tx.update(userRef, { stamps: stamps - target, bag: curBag });
+        tx.set(doc(db, 'coupons', code), {
+          code,
+          type: 'fixed',
+          value: reward,
+          minSpend: 0,
+          maxUses: 1,
+          usedCount: 0,
+          active: true,
+          ownerUid: state.user.uid,
+          createdAt: serverTimestamp()
+        });
+      });
+      alert(`🎉 รับโค้ด "${code}" (ลด ฿${reward}) เข้ากระเป๋า (🎒) เรียบร้อยแล้ว! เริ่มสะสมดาวรอบใหม่ได้เลยครับ`);
+      this.openBagModal();
+    } catch (err) {
+      alert('รับโค้ดไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  // บัตรรับของ (Pickup Pass)
+  openPickupPassModal(orderId) {
+    const o = (state.myOrders || []).find(x => x.id === orderId) || (state.orders || []).find(x => x.id === orderId);
+    if (!o) return;
+    const st = statusMap[o.status] || statusMap.pending;
+    const body = document.getElementById('pickup-pass-body');
+    if (body) {
+      body.innerHTML = `
+        <div class="text-center bg-orange-50 border-2 border-orange-300 rounded-2xl p-4 space-y-1">
+          <p class="text-xs text-orange-700 font-medium">ยื่นหน้านี้ให้แอดมินดูตอนมารับของ</p>
+          <p class="text-3xl font-extrabold tracking-widest text-orange-600">${escapeHtml(o.orderCode || '')}</p>
+          <span class="inline-block text-xs font-semibold px-3 py-0.5 rounded-full ${st.cls}">${st.label}</span>
+        </div>
+        <div class="text-xs bg-slate-50 border rounded-2xl p-3 space-y-1">
+          <p><strong>ผู้รับ:</strong> ${escapeHtml(o.customerName)} (${escapeHtml(o.room || '-')})</p>
+          <p><strong>วันนัดรับ:</strong> ${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</p>
+          <p><strong>จุดรับของ:</strong> ${escapeHtml(o.pickup || state.settings.pickupLocation || 'ห้อง ม.5/1')}</p>
+        </div>
+        <div class="space-y-1.5 max-h-52 overflow-y-auto">
+          ${(o.items || []).map(it => {
+            const p = state.products.find(x => x.id === it.productId || x.name === it.name);
+            return `
+              <div class="flex items-center justify-between gap-2 bg-white border rounded-xl p-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                  <div class="w-8 h-8 rounded-lg bg-slate-50 border overflow-hidden flex items-center justify-center text-base shrink-0">
+                    ${p ? renderProductThumb(p) : '📦'}
+                  </div>
+                  <span class="font-medium text-slate-800 truncate">${escapeHtml(it.name)}</span>
+                </div>
+                <span class="font-bold text-orange-600 shrink-0">x ${it.qty}</span>
+              </div>`;
+          }).join('')}
+        </div>`;
+    }
+    document.getElementById('pickup-pass-modal')?.classList.remove('hidden');
+  },
+
+  closePickupPassModal() {
+    document.getElementById('pickup-pass-modal')?.classList.add('hidden');
   },
 
   // Update Log
@@ -338,36 +426,36 @@ export const extrasActions = {
       box.innerHTML = `
         <div class="space-y-3 text-xs sm:text-sm text-slate-700 leading-relaxed">
           <div class="p-3.5 rounded-2xl bg-orange-50 border border-orange-200 space-y-1">
-            <p class="font-bold text-orange-900">1. การสั่งซื้อ & ชำระเงิน</p>
-            <p>• กดเลือกสินค้าใส่ตะกร้า → กดแถบตะกร้าด้านล่าง → เลือกวันรับของ → สแกนจ่ายผ่าน <strong>PromptPay QR</strong> (ล็อกยอดสุทธิอัตโนมัติ) และแนบสลิปโอนเงิน</p>
-            <p>• <strong>โหมดสมาชิก:</strong> สะสมแต้มได้, ใช้โค้ดส่วนลดได้, มีกระเป๋าเก็บของแถม, เช็กประวัติออเดอร์ และขอยกเลิก/คืนเงินได้</p>
-            <p>• <strong>⚡ โหมดสั่งด่วน:</strong> ไม่ต้องสมัครสมาชิก กรอกแค่ชื่อแล้วจ่ายได้เลย (รับของวันเปิดส่งที่เร็วที่สุด, ไม่สะสมแต้ม และ<strong>ไม่สามารถยกเลิกรายการได้</strong>)</p>
+            <p class="font-bold text-orange-900">1. การสั่งซื้อ, ค้นหา & ชำระเงิน</p>
+            <p>• เลือกดูตาม <strong>หมวดใหญ่ / หมวดย่อย</strong> หรือกดปุ่ม <strong>🎛️ ตัวกรอง</strong> เพื่อเรียงราคา, ช่วงราคา, ขายดีสุด หรือดูเฉพาะสินค้ามีโปรโมชัน</p>
+            <p>• สินค้าที่หมดสต็อกสามารถกดปุ่ม <strong>🔔 เตือนเมื่อของเข้า</strong> เพื่อให้แอดมินรู้ว่ามีคนอยากได้กี่คน</p>
+            <p>• ชำระเงินผ่าน <strong>PromptPay QR</strong> (ล็อกยอดสุทธิอัตโนมัติ) พร้อมแนบสลิป และตอนมารับของสามารถกดเปิด <strong>🎫 บัตรรับของ</strong> ในหน้าออเดอร์เพื่อยื่นให้แอดมินดูได้ทันที</p>
+            <p>• <strong>⚡ โหมดสั่งด่วน:</strong> ไม่ต้องสมัครสมาชิก กรอกแค่ชื่อแล้วจ่ายได้เลย (รับวันเร็วที่สุด, ไม่สะสมแต้ม และ<strong>ไม่สามารถยกเลิกได้</strong>)</p>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 space-y-1">
             <p class="font-bold text-blue-900">2. วันจัดส่ง จุดรับของ & โควตาความจุ</p>
             <p>• <strong>จุดรับของ:</strong> ${escapeHtml(s.pickupLocation || 'ห้อง ม.5/1')}</p>
-            <p>• สั่งล่วงหน้าได้ทุกวัน เลือกรับได้ภายใน 7 วัน (หยุดเสาร์–อาทิตย์ และวันงดส่งตามปฏิทิน) หากแอดมินจำเป็นต้องงดส่ง ระบบจะแจ้งให้กดเลือกวันใหม่ฟรี</p>
-            <p>• ร้านใช้ระบบ <strong>โควตาความจุต่อวัน</strong> ตามขนาดของสินค้าจริง เพื่อไม่ให้หิ้วไปโรงเรียนเกินกำลัง</p>
+            <p>• สั่งล่วงหน้าได้ทุกวัน เลือกรับได้ภายใน 7 วัน (หยุดเสาร์–อาทิตย์ และวันงดส่งตามปฏิทิน) ร้านใช้ระบบ <strong>โควตาความจุต่อวัน</strong> ตามขนาดของสินค้าจริง</p>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1">
-            <p class="font-bold text-emerald-900">3. โปรโมชัน ส่วนลด & กระเป๋าของฉัน (🎒)</p>
+            <p class="font-bold text-emerald-900">3. โปรโมชัน, สุ่มตามงบ & กระเป๋าของฉัน (🎒)</p>
             <p>• <strong>ลดเป็นช่วงรายสินค้า / ซื้อเหมา:</strong> ซื้อครบตามจำนวนที่กำหนด ลดราคาให้อัตโนมัติทันทีในตะกร้า</p>
-            <p>• <strong>⚡ Flash Sale & 🎲 สุ่มตามงบ:</strong> สินค้าลดด่วนจำกัดเวลา และตัวช่วยสุ่มจัดเซตขนมให้พอดีงบ</p>
-            <p>• <strong>🎒 กระเป๋าของฉัน:</strong> เมื่อสั่งครบยอดรับของแถม หรือได้รับโค้ดส่วนลดจากแอดมิน ไอเทมจะถูกเก็บไว้ในกระเป๋า ของแถมอยู่ได้ตลอดไปและกดเลือกวันจัดส่งได้ฟรีเมื่อสินค้ามีสต็อก</p>
+            <p>• <strong>⚡ Flash Sale & 🎲 สุ่มตามงบ:</strong> สินค้าลดด่วนจำกัดเวลา และตัวช่วยสุ่มจัดเซตโดยเลือกหมวดใหญ่ที่ต้องการได้</p>
+            <p>• <strong>🎒 กระเป๋าของฉัน:</strong> เก็บของแถมและโค้ดส่วนลด ของแถมอยู่ได้ตลอดไปและกดเลือกวันจัดส่งได้ฟรีเมื่อสินค้ามีสต็อก</p>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
             <p class="font-bold text-amber-900">4. บัตรสะสมแต้ม & ชวนเพื่อน</p>
-            <p>• ซื้อครบทุก <strong>฿${Number(s.stampBahtPerPoint || 20)}</strong> รับ 1 ดวง (เข้าบัญชีเมื่อแอดมินยืนยันสลิป) สะสมครบ <strong>${Number(s.stampRedeemTarget || 10)} ดวง</strong> แลกส่วนลด <strong>฿${Number(s.stampRedeemDiscount || 15)}</strong></p>
+            <p>• ซื้อครบทุก <strong>฿${Number(s.stampBahtPerPoint || 20)}</strong> รับ 1 ดวง (เข้าบัญชีเมื่อแอดมินยืนยันสลิป) เมื่อสะสมครบ <strong>${Number(s.stampRedeemTarget || 10)} ดวง</strong> กดรับโค้ดส่วนลด <strong>฿${Number(s.stampRedeemDiscount || 15)}</strong> (ใช้ได้ 1 ครั้ง) เข้ากระเป๋าแล้วเริ่มเก็บดาวรอบใหม่ได้เลย</p>
             <p>• ส่งรหัสชวนเพื่อนในหน้าโปรไฟล์ให้เพื่อนกรอกตอนสมัคร รับแต้มโบนัสเพิ่ม (จำกัดสูงสุด ${Number(s.referralMaxPerUser || 5)} คนต่อบัญชี)</p>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-violet-50 border border-violet-200 space-y-1">
             <p class="font-bold text-violet-900">5. รีเควสต์ของ, ยกเลิก/คืนเงิน & ติดต่อแอดมิน</p>
-            <p>• <strong>💡 รีเควสต์ของ:</strong> เสนอของที่อยากให้เอามาลงพร้อมแนบรูปและกดโหวตได้ สามารถลบโพสต์ตัวเองได้ภายใน 7 วันหากมีคนโหวตไม่เกิน 5 คน</p>
-            <p>• <strong>💸 ยกเลิก & คืนเงิน:</strong> สมาชิกกดยกเลิกบิลก่อนรับของได้ในหน้า "🧾 ออเดอร์" และกรอกพร้อมเพย์/เลขบัญชีรับเงินคืน แอดมินจะโอนคืนพร้อมแนบสลิปให้ตรวจสอบ</p>
+            <p>• <strong>💡 รีเควสต์ของ:</strong> เสนอของที่อยากให้เอามาลงพร้อมแนบรูปและกดโหวตได้ ลบโพสต์ตัวเองได้ภายใน 7 วันหากคนโหวตไม่เกิน 5 คน</p>
+            <p>• <strong>💸 ยกเลิก & คืนเงิน:</strong> สมาชิกกดยกเลิกบิลก่อนรับของได้ในหน้า "🧾 ออเดอร์" และกรอกพร้อมเพย์/เลขบัญชีรับเงินคืน</p>
             <p>• <strong>💬 ติดต่อแอดมิน & ปรับธีม:</strong> กดปุ่ม <strong>⚙️</strong> ด้านบนเพื่อทักแชทหาแอดมิน หรือปรับความละเอียดเอฟเฟกต์ธีม (0–100%) ได้ตามสบายครับ</p>
           </div>
         </div>`;
@@ -379,7 +467,7 @@ export const extrasActions = {
     document.getElementById('guide-modal')?.classList.add('hidden');
   },
 
-  // ประวัติการรีเควสต์ของฉัน (ทั้งที่ลบและไม่ลบ)
+  // ประวัติการรีเควสต์ของฉัน
   openMyRequestsHistoryModal() {
     this.closeCustomerSettingsMenu();
     if (!state.user) {

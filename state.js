@@ -64,6 +64,14 @@ export const state = {
   bagRedeemDate: '',
   cart: {},
   selectedCategory: 'ทั้งหมด',
+  selectedMacroCategory: 'ทั้งหมด',
+  searchFilters: {
+    sort: 'default',
+    minPrice: '',
+    maxPrice: '',
+    promoOnly: false
+  },
+  pickingItemChecks: {},
   displayCategories: ['ทั้งหมด'],
   slipBase64: '',
   adminTab: 'picking',
@@ -93,6 +101,7 @@ export const state = {
   settings: {
     shopName: 'ร้านชำห้อง 5/1',
     theme: 'default',
+    announcementText: '',
     promptpayId: '0800000000',
     promptpayName: 'ยังไม่ตั้งชื่อบัญชี (ตั้งในหลังบ้าน)',
     pickupLocation: 'ห้อง ม.5/1 (มารับเองที่ห้อง)',
@@ -123,7 +132,8 @@ export const state = {
     referralBonusStamps: 2,
     referralMaxPerUser: 5,
     closedDeliveryDates: [],
-    categories: ['มาม่าดิบ', 'ขนมขบเคี้ยว', 'เครื่องเขียน', 'เซตคอมโบ & ถุงสุ่ม', 'อื่นๆ']
+    categories: ['มาม่าดิบ', 'ขนมขบเคี้ยว', 'เครื่องเขียน', 'เซตคอมโบ & ถุงสุ่ม', 'อื่นๆ'],
+    macroCategories: ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ']
   }
 };
 
