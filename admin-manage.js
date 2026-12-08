@@ -141,6 +141,8 @@ export function applySettingsToUI() {
   document.getElementById('set-stamp-baht').value = Math.max(0.01, roundMoney(s.stampBahtPerPoint || 20));
   document.getElementById('set-stamp-target').value = Math.max(1, Number(s.stampRedeemTarget || 10));
   document.getElementById('set-stamp-discount').value = Math.max(0.01, roundMoney(s.stampRedeemDiscount || 15));
+  const welcomeEl = document.getElementById('set-welcome-stamps');
+  if (welcomeEl) welcomeEl.value = Math.max(0, Number(s.welcomeStamps || 0));
 
   document.getElementById('set-auto-cutoff').checked = !!s.autoCutoffEnabled;
   document.getElementById('set-open-time').value = s.openTime || '06:00';
@@ -1226,6 +1228,7 @@ export const adminManageActions = {
         stampBahtPerPoint: Math.max(0.01, roundMoney(document.getElementById('set-stamp-baht').value || 20)),
         stampRedeemTarget: Math.max(1, Number(document.getElementById('set-stamp-target').value || 10)),
         stampRedeemDiscount: Math.max(0.01, roundMoney(document.getElementById('set-stamp-discount').value || 15)),
+        welcomeStamps: Math.max(0, Math.min(5, Number(document.getElementById('set-welcome-stamps')?.value || 0))),
         autoCutoffEnabled: document.getElementById('set-auto-cutoff').checked,
         openTime: document.getElementById('set-open-time').value || '06:00',
         cutoffTime: document.getElementById('set-cutoff-time').value || '21:00',
