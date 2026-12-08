@@ -543,18 +543,18 @@
           <div id="prof-stamp-box"></div>
         </div>
 
-        <div id="prof-referral-wrap" class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3.5 space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <p class="text-xs font-bold text-emerald-900">🤝 รหัสชวนเพื่อนของฉัน</p>
-              <p id="prof-referral-desc" class="text-[11px] text-emerald-700">ส่งให้เพื่อนกรอกตอนสมัคร รับแต้มเพิ่มทันที!</p>
-            </div>
-            <button type="button" onclick="app.copyReferralCode()" class="shrink-0 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold transition">
-              คัดลอก
-            </button>
+        <div id="prof-enter-referral-wrap" class="hidden bg-sky-50/70 border border-sky-200 rounded-2xl p-3.5 space-y-2">
+          <div>
+            <p class="text-xs font-bold text-sky-900">🎁 กรอกรหัสชวนเพื่อน (มอบดาวให้เพื่อน)</p>
+            <p id="prof-enter-referral-timer" class="text-[11px] text-sky-700">⏳ กรอกได้ภายใน 24 ชม. หลังสมัคร</p>
           </div>
-          <p id="prof-referral-code" class="text-center font-bold text-sm tracking-widest py-1.5 rounded-xl bg-white border border-emerald-200 text-emerald-800">-</p>
+          <div class="flex gap-2">
+            <input id="prof-enter-referral-input" type="text" placeholder="เช่น REF-AB12CD" class="flex-1 px-3 py-1.5 rounded-xl border border-sky-300 bg-white text-xs uppercase outline-none focus:ring-2 focus:ring-sky-400">
+            <button type="button" onclick="app.submitPostSignupReferral()" class="px-3.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold shrink-0">ยืนยัน</button>
+          </div>
         </div>
+
+        
 
         <label class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-slate-50 border border-slate-200 cursor-pointer text-xs">
           <div>
@@ -891,6 +891,10 @@
         <div id="checkout-multibuy-row" class="hidden flex justify-between text-xs text-blue-700 font-medium">
           <span id="checkout-multibuy-label">🛍️ ส่วนลดซื้อเหมา</span>
           <span id="checkout-multibuy-discount">-฿0</span>
+        </div>
+        <div id="checkout-combopromo-row" class="hidden flex justify-between text-xs text-emerald-700 font-medium">
+          <span id="checkout-combopromo-label">🎁 โปรพ่วงสินค้า</span>
+          <span id="checkout-combopromo-discount">-฿0</span>
         </div>
         <div id="checkout-discount-row" class="hidden flex justify-between text-xs text-emerald-700 font-medium">
           <span id="checkout-discount-label">ส่วนลดโค้ด</span>
@@ -1271,8 +1275,10 @@
               <input id="prod-stock" type="number" min="0" required placeholder="จำนวนสต็อก" class="px-3 py-2 rounded-xl border">
 
               <input id="prod-capacity" type="number" min="1" step="1" placeholder="ความจุ/ชิ้น (เว้นว่าง=อัตโนมัติ)" class="px-3 py-2 rounded-xl border bg-sky-50/50 border-sky-200 text-xs sm:text-sm">
-              <input id="prod-bulk-tiers" type="text" placeholder="ส่วนลดเป็นช่วง เช่น 3:10%, 5:20% หรือ 3:2" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border bg-indigo-50/50 border-indigo-200 text-xs sm:text-sm">
-
+              <label class="col-span-2 sm:col-span-1 flex items-center gap-2 px-3 py-2 rounded-xl border bg-pink-50/70 border-pink-200 text-xs font-semibold text-pink-900 cursor-pointer">
+                <input id="prod-is-mom-shop" type="checkbox" class="w-4 h-4 accent-pink-600 shrink-0">
+                <span>🏠 สินค้าร้านแม่ (ไม่มีต้นทุน)</span>
+              </label>
               <select id="prod-display-mode" onchange="app.togglePinOrderField()" class="col-span-2 sm:col-span-2 px-3 py-2 rounded-xl border bg-amber-50/50 border-amber-200 text-xs sm:text-sm">
                 <option value="normal">🎲 ตำแหน่งหน้าร้าน: สุ่มเรียงปกติ</option>
                 <option value="top">⭐ ตำแหน่งหน้าร้าน: ขึ้นโซนต้นๆ แบบสุ่ม</option>
@@ -1428,6 +1434,17 @@
                   <input id="set-multibuy-enabled" type="checkbox" class="w-4 h-4 accent-violet-600">
                   <span class="font-semibold text-xs text-violet-900">🛍️ เปิดโปรซื้อเหมา (Multi-buy ลดอัตโนมัติในตะกร้า)</span>
                 </label>
+                <div class="space-y-2 pt-2 border-t border-violet-200/70">
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <input id="set-combopromo-enabled" type="checkbox" class="w-4 h-4 accent-emerald-600">
+                  <span class="font-semibold text-xs text-emerald-900">🎁 เปิดโปรพ่วงสินค้า (ซื้อสินค้า A + อะไรก็ได้เกิน k บาท ลด c บาท)</span>
+                </label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <select id="set-combopromo-product" class="px-2.5 py-1.5 rounded-xl border bg-white text-xs"></select>
+                  <input id="set-combopromo-min" type="number" min="0" step="0.01" value="20" placeholder="ยอดรวมมากกว่า (k บาท)" class="px-2.5 py-1.5 rounded-xl border bg-white text-xs">
+                  <input id="set-combopromo-discount" type="number" min="0.01" step="0.01" value="5" placeholder="ส่วนลด (c บาท)" class="px-2.5 py-1.5 rounded-xl border bg-white text-xs">
+                </div>
+              </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
                     <label class="block text-[11px] text-violet-800 mb-1">ซื้อครบ (ชิ้น)</label>
@@ -1653,6 +1670,20 @@
   <!-- Modal ดูรูปขยายใหญ่ -->
   <div id="slip-modal" class="hidden fixed inset-0 z-[60] bg-black/80 flex items-center justify-center p-4" onclick="this.classList.add('hidden')">
     <img id="slip-modal-img" class="max-h-[90vh] max-w-full rounded-2xl shadow-2xl" />
+  </div>
+
+<!-- หน้าต่างแท่นโพเดียม Leaderboard 1-2-3 -->
+  <div id="leaderboard-podium-modal" class="hidden fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeLeaderboardModal()">
+    <div class="bg-white w-full sm:max-w-md max-h-[88vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-lg text-slate-900">🏆 ทำเนียบนักช้อป</h2>
+          <p class="text-xs text-slate-500">จัดอันดับยอดสั่งซื้อที่ยืนยันสลิปแล้ว</p>
+        </div>
+        <button onclick="app.closeLeaderboardModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="leaderboard-podium-body" class="space-y-4"></div>
+    </div>
   </div>
 
   <script type="module" src="./app.js"></script>

@@ -10,7 +10,7 @@ import {
   EmailAuthProvider
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
-  doc, setDoc, updateDoc, serverTimestamp
+  doc, getDoc, setDoc, updateDoc, runTransaction, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db } from "./config.js";
 import { escapeHtml } from "./utils.js";
@@ -28,6 +28,16 @@ import {
 } from "./state.js";
 import { openImageCropper } from "./cropper.js";
 import { getMyReferralCode } from "./growth.js";
+
+// เวลาเริ่มนับ 24 ชม. สำหรับสมาชิกเก่าที่ยังไม่มีเวลาสมัคร (8 ธ.ค. 2026 20:00 น. เวลาไทย)
+const REFERRAL_UPDATE_MS = new Date('2026-12-08T20:00:00+07:00').getTime();
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+function getReferralDeadlineMs(profile) {
+  const createdMs = profile?.createdAt?.toMillis?.() || 0;
+  const baseMs = Math.max(createdMs, REFERRAL_UPDATE_MS);
+  return baseMs + ONE_DAY_MS;
+}
 
 export function updateMemberHeaderUI() {
   const isExp = !!state.expressMode;
@@ -67,13 +77,33 @@ export function renderProfileView() {
   }
 
   const refWrap = document.getElementById('prof-referral-wrap');
+  const enterRefWrap = document.getElementById('prof-enter-referral-wrap');
   if (refWrap && state.user) {
     const enabled = state.settings.referralEnabled !== false;
     refWrap.classList.toggle('hidden', !enabled);
     if (enabled) {
-      document.getElementById('prof-referral-code').textContent = getMyReferralCode(state.user.uid);
+      const myCode = getMyReferralCode(state.user.uid);
+      document.getElementById('prof-referral-code').textContent = myCode;
       document.getElementById('prof-referral-desc').textContent =
-        `ส่งให้เพื่อนกรอกตอนสมัคร รับแต้มเพิ่ม +${Number(state.settings.referralBonusStamps || 2)} ดวง! (สูงสุด ${Number(state.settings.referralMaxPerUser || 5)} คน)`;
+        `ส่งให้เพื่อนกรอกในหน้าโปรไฟล์ภายใน 24 ชม. หลังสมัคร เพื่อรับแต้ม +${Number(state.settings.referralBonusStamps || 2)} ดวง! (สูงสุด ${Number(state.settings.referralMaxPerUser || 5)} คน)`;
+
+      setDoc(doc(db, 'referralCodes', myCode), {
+        uid: state.user.uid,
+        updatedAt: serverTimestamp()
+      }, { merge: true }).catch(() => {});
+    }
+
+    if (enterRefWrap) {
+      const deadlineMs = getReferralDeadlineMs(p);
+      const remainMs = deadlineMs - Date.now();
+      const canEnter = enabled && !p.referredByCode && remainMs > 0;
+      enterRefWrap.classList.toggle('hidden', !canEnter);
+      if (canEnter) {
+        const hrs = Math.floor(remainMs / 3600000);
+        const mins = Math.floor((remainMs % 3600000) / 60000);
+        const timerEl = document.getElementById('prof-enter-referral-timer');
+        if (timerEl) timerEl.textContent = `⏳ เหลือเวลากรอกโค้ดอีก ${hrs} ชม. ${mins} นาที`;
+      }
     }
   }
 }
@@ -243,8 +273,6 @@ export const memberActions = {
       document.getElementById('profile-modal-title').textContent = hasProfile ? '✏️ แก้ไขโปรไฟล์' : '🎓 ลงทะเบียนข้อมูลนักเรียน';
       document.getElementById('profile-modal-subtitle').textContent = hasProfile ? 'อัปเดตข้อมูลส่วนตัวหรือเปลี่ยนรูปโปรไฟล์' : 'กรอกครั้งเดียว ใช้สั่งของได้ตลอดเลยครับ';
       document.getElementById('profile-invite-wrap').classList.toggle('hidden', hasProfile || !state.settings.inviteCode);
-      const refInputWrap = document.getElementById('profile-referral-wrap');
-      if (refInputWrap) refInputWrap.classList.toggle('hidden', hasProfile || state.settings.referralEnabled === false);
 
       document.getElementById('prof-edit-avatar').innerHTML = renderAvatarContent(p.photoData, '👤');
       document.getElementById('prof-remove-avatar-btn').classList.toggle('hidden', !(p.photoData && p.photoData.startsWith('data:image/')));
@@ -334,23 +362,83 @@ export const memberActions = {
     else if (isNew) data.photoData = '';
 
     if (isNew) {
-      data.stamps = 0;
+      // แต้มต้อนรับสมาชิกใหม่ (Endowed Progress Effect)
+      data.stamps = Math.max(0, Number(state.settings.welcomeStamps || 0));
       data.bag = [];
       data.createdAt = serverTimestamp();
-
-      const refCode = (document.getElementById('prof-referral-input')?.value || '').trim().toUpperCase();
-      const myRefCode = getMyReferralCode(state.user.uid);
-      if (state.settings.referralEnabled !== false && refCode.startsWith('REF-') && refCode !== myRefCode) {
-        data.referredByCode = refCode;
-        data.stamps = Number(state.settings.referralBonusStamps || 2);
-      }
     }
 
     try {
       await setDoc(doc(db, 'users', state.user.uid), data, { merge: true });
+      const myCode = getMyReferralCode(state.user.uid);
+      setDoc(doc(db, 'referralCodes', myCode), { uid: state.user.uid, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
       if (!state.pendingCheckout) this.openProfileModal(false, false);
     } catch (err) {
       alert('บันทึกข้อมูลไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  // กรอกโค้ดชวนเพื่อนหลังสมัคร (ภายใน 24 ชม.) — เพื่อนเจ้าของโค้ดจะได้ดาว
+  async submitPostSignupReferral() {
+    if (!state.user || !state.userProfile) return;
+    if (state.settings.referralEnabled === false) return alert('ระบบชวนเพื่อนปิดใช้งานอยู่ครับ');
+    if (state.userProfile.referredByCode) return alert('คุณเคยกรอกโค้ดชวนเพื่อนไปแล้วครับ');
+
+    const deadlineMs = getReferralDeadlineMs(state.userProfile);
+    if (Date.now() > deadlineMs) {
+      renderProfileView();
+      return alert('หมดเวลากรอกโค้ดชวนเพื่อนแล้ว (เกิน 24 ชม. หลังสมัครสมาชิกครับ)');
+    }
+
+    const inputEl = document.getElementById('prof-enter-referral-input');
+    const code = (inputEl?.value || '').trim().toUpperCase();
+    const myCode = getMyReferralCode(state.user.uid);
+
+    if (!code || !code.startsWith('REF-')) return alert('กรุณากรอกรหัสชวนเพื่อนให้ถูกต้อง (ขึ้นต้นด้วย REF-)');
+    if (code === myCode) return alert('ไม่สามารถกรอกรหัสชวนเพื่อนของตัวเองได้ครับ');
+
+    const bonus = Math.max(1, Number(state.settings.referralBonusStamps || 2));
+    const maxPerUser = Math.max(1, Number(state.settings.referralMaxPerUser || 5));
+
+    try {
+      const codeSnap = await getDoc(doc(db, 'referralCodes', code));
+      if (!codeSnap.exists() || !codeSnap.data().uid) {
+        return alert('ไม่พบรหัสชวนเพื่อนนี้ครับ (ให้เพื่อนลองกดเปิดหน้าโปรไฟล์ของตัวเอง 1 ครั้งเพื่อเปิดใช้งานโค้ดก่อนนะครับ)');
+      }
+      const referrerUid = codeSnap.data().uid;
+      if (referrerUid === state.user.uid) return alert('ไม่สามารถกรอกรหัสของตัวเองได้ครับ');
+
+      const myRef = doc(db, 'users', state.user.uid);
+      const friendRef = doc(db, 'users', referrerUid);
+
+      await runTransaction(db, async (tx) => {
+        const mySnap = await tx.get(myRef);
+        const friendSnap = await tx.get(friendRef);
+        if (!friendSnap.exists()) throw new Error('ไม่พบบัญชีเพื่อนเจ้าของโค้ดนี้');
+        if (mySnap.data()?.referredByCode) throw new Error('คุณเคยกรอกโค้ดชวนเพื่อนไปแล้วครับ');
+
+        const curCount = Number(friendSnap.data().referralCount || 0);
+        if (curCount >= maxPerUser) {
+          throw new Error(`เพื่อนเจ้าของโค้ดนี้ชวนเพื่อนครบโควตาสูงสุด ${maxPerUser} คนแล้วครับ`);
+        }
+        const curStamps = Number(friendSnap.data().stamps || 0);
+
+        tx.update(myRef, {
+          referredByCode: code,
+          referredByUid: referrerUid,
+          referredAt: serverTimestamp()
+        });
+        tx.update(friendRef, {
+          stamps: curStamps + bonus,
+          referralCount: curCount + 1
+        });
+      });
+
+      if (inputEl) inputEl.value = '';
+      alert(`✅ ยืนยันโค้ด ${code} สำเร็จ! เพื่อนของคุณได้รับแต้มสะสม +${bonus} ดวงแล้วครับ`);
+      renderProfileView();
+    } catch (err) {
+      alert('ไม่สามารถใช้โค้ดได้: ' + err.message);
     }
   },
 

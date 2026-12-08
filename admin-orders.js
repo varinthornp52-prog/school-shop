@@ -1,5 +1,5 @@
 import {
-  doc, setDoc, updateDoc, deleteDoc, runTransaction, serverTimestamp
+  doc, setDoc, updateDoc, deleteDoc, runTransaction, serverTimestamp, increment
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./config.js";
 import { escapeHtml } from "./utils.js";
@@ -381,6 +381,7 @@ export const adminOrderActions = {
   async updateOrderStatus(orderId, nextStatus) {
     const o = state.orders.find(x => x.id === orderId);
     if (!o) return;
+    let itemsToCount = null;
     try {
       await runTransaction(db, async (tx) => {
         const oRef = doc(db, 'orders', orderId);
@@ -390,6 +391,12 @@ export const adminOrderActions = {
 
         const updates = { status: nextStatus };
         if (nextStatus === 'delivered') updates.deliveredAt = serverTimestamp();
+
+        // นับยอดขายจริง (soldCount) อัตโนมัติเมื่อยืนยันสลิปครั้งแรก
+        if ((nextStatus === 'confirmed' || nextStatus === 'delivered') && !data.soldCounted) {
+          updates.soldCounted = true;
+          itemsToCount = Array.isArray(data.items) ? data.items : [];
+        }
 
         // แจกแต้มสะสมเมื่อยืนยันสลิปครั้งแรก (เฉพาะสมาชิก ไม่ใช่โหมดสั่งด่วน)
         if ((nextStatus === 'confirmed' || nextStatus === 'delivered') && !data.isExpress && data.userId && !data.stampsAwarded) {
@@ -405,6 +412,15 @@ export const adminOrderActions = {
         }
         tx.update(oRef, updates);
       });
+
+      if (itemsToCount && itemsToCount.length) {
+        for (const it of itemsToCount) {
+          if (it.productId && Number(it.qty) > 0) {
+            updateDoc(doc(db, 'products', it.productId), { soldCount: increment(Number(it.qty)) }).catch(() => {});
+          }
+        }
+      }
+
       if (nextStatus === 'confirmed' || nextStatus === 'delivered') {
         syncMonthlyLeaderboard().catch(() => {});
       }

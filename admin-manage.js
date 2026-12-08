@@ -30,7 +30,7 @@ import { renderStampWidgets, syncMonthlyLeaderboard } from "./engagement.js";
 import { updateMemberHeaderUI } from "./member.js";
 import { openImageCropper } from "./cropper.js";
 import { applyShopTheme } from "./themes.js";
-import { isFlashSaleActive, parseBulkTiers, formatBulkTiers } from "./growth.js";
+import { isFlashSaleActive } from "./growth.js";
 
 function toDatetimeLocalValue(ms) {
   if (!ms || Number(ms) <= 0) return '';
@@ -41,12 +41,19 @@ function toDatetimeLocalValue(ms) {
 }
 
 export function populateFreeGiftProductSelect() {
+  const optionsHtml = state.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (฿${p.price} · เหลือ ${p.stock})</option>`).join('');
+
   const sel = document.getElementById('set-freegift-product');
-  if (!sel) return;
-  const current = state.settings.freeGiftProductId || '';
-  sel.innerHTML = '<option value="">-- ยังไม่เลือกสินค้าของแถม --</option>' +
-    state.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (฿${p.price} · เหลือ ${p.stock})</option>`).join('');
-  sel.value = current;
+  if (sel) {
+    sel.innerHTML = '<option value="">-- ยังไม่เลือกสินค้าของแถม --</option>' + optionsHtml;
+    sel.value = state.settings.freeGiftProductId || '';
+  }
+
+  const comboSel = document.getElementById('set-combopromo-product');
+  if (comboSel) {
+    comboSel.innerHTML = '<option value="">-- เลือกสินค้าหลัก (สินค้า A) --</option>' + optionsHtml;
+    comboSel.value = state.settings.comboPromoProductId || '';
+  }
 }
 
 // ---------- แสดงผลตั้งค่าร้าน, ประกาศด่วน, ธีม, โปรโมชัน, ความจุ ----------
@@ -106,6 +113,13 @@ export function applySettingsToUI() {
   if (mbMinItem) mbMinItem.value = Math.max(0, roundMoney(s.multiBuyMinItemPrice || 0));
   const mbMinSpend = document.getElementById('set-multibuy-min-spend');
   if (mbMinSpend) mbMinSpend.value = Math.max(0, roundMoney(s.multiBuyMinSpend || 0));
+
+  const cbChk = document.getElementById('set-combopromo-enabled');
+  if (cbChk) cbChk.checked = !!s.comboPromoEnabled;
+  const cbMin = document.getElementById('set-combopromo-min');
+  if (cbMin) cbMin.value = Math.max(0, roundMoney(s.comboPromoMinSpend || 20));
+  const cbDisc = document.getElementById('set-combopromo-discount');
+  if (cbDisc) cbDisc.value = Math.max(0.01, roundMoney(s.comboPromoDiscount || 5));
 
   const fgChk = document.getElementById('set-freegift-enabled');
   if (fgChk) fgChk.checked = !!s.freeGiftEnabled;
@@ -257,50 +271,94 @@ export function renderAdminDashboard() {
     return true;
   });
 
-  const nameToId = {};
-  state.products.forEach(p => { nameToId[p.name] = p.id; });
+  const prodById = {};
+  const prodByName = {};
+  state.products.forEach(p => {
+    prodById[p.id] = p;
+    prodByName[p.name] = p;
+  });
 
-  let revenue = 0;
+  const isMomItem = (it) => {
+    const p = (it.productId && prodById[it.productId]) || prodByName[it.name];
+    return !!p?.isMomShop;
+  };
+
+  let ownRevenue = 0;
+  let momRevenue = 0;
   let totalCost = 0;
   let totalDiscount = 0;
-  let totalItemsSold = 0;
+  let ownItemsSold = 0;
+  let momItemsSold = 0;
   let missingCostCount = 0;
   const productStats = {};
 
   filtered.forEach(o => {
-    revenue = roundMoney(revenue + Number(o.total || 0));
-    totalDiscount = roundMoney(totalDiscount + Number(o.itemBulkDiscount || 0) + Number(o.multiBuyDiscount || 0) + Number(o.discount || 0) + Number(o.stampDiscount || 0));
+    const orderTotal = Number(o.total || 0);
+    totalDiscount = roundMoney(
+      totalDiscount +
+      Number(o.itemBulkDiscount || 0) +
+      Number(o.comboPromoDiscount || 0) +
+      Number(o.multiBuyDiscount || 0) +
+      Number(o.discount || 0) +
+      Number(o.stampDiscount || 0)
+    );
+
+    let orderMomGross = 0;
     (o.items || []).forEach(it => {
       const qty = Number(it.qty || 0);
-      const pid = it.productId || nameToId[it.name];
-      const hasCost = pid && state.productCosts[pid] !== undefined && state.productCosts[pid] !== '';
-      const unitCost = hasCost ? Number(state.productCosts[pid] || 0) : 0;
-      if (!hasCost) missingCostCount++;
+      const lineRev = roundMoney(Number(it.price || 0) * qty);
+      const p = (it.productId && prodById[it.productId]) || prodByName[it.name];
+      const pid = it.productId || p?.id;
 
-      totalItemsSold += qty;
-      totalCost = roundMoney(totalCost + unitCost * qty);
+      if (p?.isMomShop) {
+        orderMomGross = roundMoney(orderMomGross + lineRev);
+        momItemsSold += qty;
+      } else {
+        ownItemsSold += qty;
+        const hasCost = pid && state.productCosts[pid] !== undefined && state.productCosts[pid] !== '';
+        const unitCost = hasCost ? Number(state.productCosts[pid] || 0) : 0;
+        if (!hasCost) missingCostCount++;
+        totalCost = roundMoney(totalCost + unitCost * qty);
+      }
 
-      if (!productStats[it.name]) productStats[it.name] = { name: it.name, qty: 0, revenue: 0 };
+      if (!productStats[it.name]) productStats[it.name] = { name: it.name, qty: 0, revenue: 0, isMom: !!p?.isMomShop };
       productStats[it.name].qty += qty;
-      productStats[it.name].revenue = roundMoney(productStats[it.name].revenue + Number(it.price || 0) * qty);
+      productStats[it.name].revenue = roundMoney(productStats[it.name].revenue + lineRev);
     });
+
+    const momShare = Math.min(orderMomGross, orderTotal);
+    momRevenue = roundMoney(momRevenue + momShare);
+    ownRevenue = roundMoney(ownRevenue + Math.max(0, orderTotal - momShare));
   });
 
-  const profit = roundMoney(revenue - totalCost);
-  const marginPct = revenue > 0 ? ((profit / revenue) * 100).toFixed(1) : '0.0';
+  const profit = roundMoney(ownRevenue - totalCost);
+  const marginPct = ownRevenue > 0 ? ((profit / ownRevenue) * 100).toFixed(1) : '0.0';
   const topProducts = Object.values(productStats).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const maxTopQty = topProducts[0]?.qty || 1;
 
+  // คำนวณกราฟรายวัน 7 วันล่าสุด แยกเป็น "ร้านตัวเอง" กับ "ร้านแม่"
   const last7 = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(todayKey + 'T00:00:00Z');
     d.setUTCDate(d.getUTCDate() - i);
     const dk = d.toISOString().slice(0, 10);
     const dayOrders = verifiedOrders.filter(o => getOrderDateKey(o) === dk);
-    const dayRev = roundMoney(dayOrders.reduce((s, o) => s + Number(o.total || 0), 0));
-    last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, rev: dayRev });
+    let dayOwnRev = 0;
+    let dayMomRev = 0;
+    dayOrders.forEach(o => {
+      const oTot = Number(o.total || 0);
+      let oMom = 0;
+      (o.items || []).forEach(it => {
+        if (isMomItem(it)) oMom = roundMoney(oMom + Number(it.price || 0) * Number(it.qty || 0));
+      });
+      const mShare = Math.min(oMom, oTot);
+      dayMomRev = roundMoney(dayMomRev + mShare);
+      dayOwnRev = roundMoney(dayOwnRev + Math.max(0, oTot - mShare));
+    });
+    last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, ownRev: dayOwnRev, momRev: dayMomRev });
   }
-  const maxDayRev = Math.max(1, ...last7.map(x => x.rev));
+  const maxOwnDayRev = Math.max(1, ...last7.map(x => x.ownRev));
+  const maxMomDayRev = Math.max(1, ...last7.map(x => x.momRev));
 
   const periodBtns = [
     ['today', 'วันนี้'], ['7d', '7 วันล่าสุด'], ['30d', '30 วันล่าสุด'], ['all', 'ทั้งหมด']
@@ -310,7 +368,7 @@ export function renderAdminDashboard() {
 
   box.innerHTML = `
     <div class="flex items-center justify-between flex-wrap gap-2">
-      <h3 class="font-bold text-sm text-slate-900">📊 สรุปยอดขาย & กำไรสุทธิ</h3>
+      <h3 class="font-bold text-sm text-slate-900">📊 สรุปยอดขาย & กำไรสุทธิ (แยกสินค้าร้านแม่)</h3>
       <div class="flex gap-1.5 flex-wrap">${periodBtns}</div>
     </div>
 
@@ -323,67 +381,89 @@ export function renderAdminDashboard() {
 
     ${missingCostCount > 0 ? `
       <div class="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-        💡 มีสินค้าบางรายการยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกในแท็บ <strong>🏷️ สต็อก</strong> เพื่อให้คำนวณกำไรสุทธิได้เป๊ะครับ
+        💡 มีสินค้าซื้อเองบางรายการยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกในแท็บ <strong>🏷️ สต็อก</strong> เพื่อให้คำนวณกำไรสุทธิได้เป๊ะครับ
       </div>` : ''}
 
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-      <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">รายได้จริง (ยืนยันแล้ว)</p>
-        <p class="text-xl sm:text-2xl font-bold text-orange-600 mt-0.5">฿${revenue.toLocaleString()}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">${filtered.length} บิล · ${totalItemsSold} ชิ้น</p>
+    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">รายได้สินค้าซื้อเอง</p>
+        <p class="text-lg sm:text-xl font-bold text-orange-600 mt-0.5">฿${ownRevenue.toLocaleString()}</p>
+        <p class="text-[10px] text-slate-400 mt-0.5">${ownItemsSold} ชิ้น</p>
       </div>
-      <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">ต้นทุนรวม</p>
-        <p class="text-xl sm:text-2xl font-bold text-slate-700 mt-0.5">฿${totalCost.toLocaleString()}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">เฉพาะบิลที่ยืนยันแล้ว</p>
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">ต้นทุนรวม (ซื้อเอง)</p>
+        <p class="text-lg sm:text-xl font-bold text-slate-700 mt-0.5">฿${totalCost.toLocaleString()}</p>
+        <p class="text-[10px] text-slate-400 mt-0.5">ไม่รวมสินค้าร้านแม่</p>
       </div>
-      <div class="bg-white p-4 rounded-2xl border border-emerald-200 bg-emerald-50/30">
-        <p class="text-xs text-emerald-700 font-medium">กำไรสุทธิ</p>
-        <p class="text-xl sm:text-2xl font-bold ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-0.5">฿${profit.toLocaleString()}</p>
-        <p class="text-[11px] text-emerald-700 mt-0.5">อัตรากำไร ${marginPct}%</p>
+      <div class="bg-white p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/30">
+        <p class="text-[11px] text-emerald-700 font-medium">กำไรสุทธิ (ซื้อเอง)</p>
+        <p class="text-lg sm:text-xl font-bold ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'} mt-0.5">฿${profit.toLocaleString()}</p>
+        <p class="text-[10px] text-emerald-700 mt-0.5">อัตรากำไร ${marginPct}%</p>
       </div>
-      <div class="bg-white p-4 rounded-2xl border">
-        <p class="text-xs text-slate-500">ส่วนลดที่ใช้ไป</p>
-        <p class="text-xl sm:text-2xl font-bold text-violet-600 mt-0.5">฿${totalDiscount.toLocaleString()}</p>
-        <p class="text-[11px] text-slate-400 mt-0.5">ลดหลายชิ้น / ซื้อเหมา / โค้ด</p>
+      <div class="bg-white p-3.5 rounded-2xl border border-pink-200 bg-pink-50/40">
+        <p class="text-[11px] text-pink-700 font-medium">🏠 รายได้สินค้าร้านแม่</p>
+        <p class="text-lg sm:text-xl font-bold text-pink-600 mt-0.5">฿${momRevenue.toLocaleString()}</p>
+        <p class="text-[10px] text-pink-600 mt-0.5">${momItemsSold} ชิ้น (แยกไม่นับทุน)</p>
+      </div>
+      <div class="bg-white p-3.5 rounded-2xl border col-span-2 sm:col-span-1">
+        <p class="text-[11px] text-slate-500">ส่วนลดที่ใช้ไป</p>
+        <p class="text-lg sm:text-xl font-bold text-violet-600 mt-0.5">฿${totalDiscount.toLocaleString()}</p>
+        <p class="text-[10px] text-slate-400 mt-0.5">โปรพ่วง / ซื้อเหมา / โค้ด</p>
       </div>
     </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-      <div class="bg-white p-4 rounded-2xl border space-y-3">
-        <h4 class="font-bold text-sm">🏆 Top 5 สินค้าขายดี</h4>
-        ${topProducts.length === 0 ? '<p class="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายที่ยืนยันแล้วในช่วงเวลานี้</p>' :
-          topProducts.map((tp, idx) => {
-            const pct = Math.round((tp.qty / maxTopQty) * 100);
-            return `
-              <div class="space-y-1">
-                <div class="flex justify-between text-xs">
-                  <span class="font-medium text-slate-800 truncate">${idx + 1}. ${escapeHtml(tp.name)}</span>
-                  <span class="shrink-0 text-slate-600 font-semibold">${tp.qty} ชิ้น · ฿${tp.revenue.toLocaleString()}</span>
-                </div>
-                <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                  <div class="h-full bg-orange-500 rounded-full" style="width:${pct}%"></div>
-                </div>
-              </div>`;
-          }).join('')}
-      </div>
-
       <div class="bg-white p-4 rounded-2xl border space-y-2.5">
-        <h4 class="font-bold text-sm">📅 รายได้รายวัน (7 วันล่าสุด)</h4>
+        <h4 class="font-bold text-sm">📅 รายได้สินค้าซื้อเอง (7 วันล่าสุด)</h4>
         <div class="space-y-2">
           ${last7.map(d => {
-            const pct = d.rev > 0 ? Math.max(4, Math.round((d.rev / maxDayRev) * 100)) : 0;
+            const pct = d.ownRev > 0 ? Math.max(4, Math.round((d.ownRev / maxOwnDayRev) * 100)) : 0;
             return `
               <div class="flex items-center gap-2 text-xs">
                 <span class="w-12 text-slate-500 shrink-0">${d.label}</span>
                 <div class="flex-1 h-4 bg-slate-100 rounded-lg overflow-hidden">
                   <div class="h-full bg-emerald-500 rounded-lg transition-all" style="width:${pct}%"></div>
                 </div>
-                <span class="w-24 text-right font-medium text-slate-700 shrink-0">฿${d.rev.toLocaleString()} (${d.count})</span>
+                <span class="w-20 text-right font-medium text-slate-700 shrink-0">฿${d.ownRev.toLocaleString()}</span>
               </div>`;
           }).join('')}
         </div>
       </div>
+
+      <div class="bg-white p-4 rounded-2xl border border-pink-200 space-y-2.5">
+        <h4 class="font-bold text-sm text-pink-800">🏠 รายได้สินค้าร้านแม่ (7 วันล่าสุด)</h4>
+        <div class="space-y-2">
+          ${last7.map(d => {
+            const pct = d.momRev > 0 ? Math.max(4, Math.round((d.momRev / maxMomDayRev) * 100)) : 0;
+            return `
+              <div class="flex items-center gap-2 text-xs">
+                <span class="w-12 text-slate-500 shrink-0">${d.label}</span>
+                <div class="flex-1 h-4 bg-pink-50 rounded-lg overflow-hidden">
+                  <div class="h-full bg-pink-500 rounded-lg transition-all" style="width:${pct}%"></div>
+                </div>
+                <span class="w-20 text-right font-medium text-pink-700 shrink-0">฿${d.momRev.toLocaleString()}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl border space-y-3">
+      <h4 class="font-bold text-sm">🏆 Top 5 สินค้าขายดี (รวมทั้งหมด)</h4>
+      ${topProducts.length === 0 ? '<p class="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายที่ยืนยันแล้วในช่วงเวลานี้</p>' :
+        topProducts.map((tp, idx) => {
+          const pct = Math.round((tp.qty / maxTopQty) * 100);
+          return `
+            <div class="space-y-1">
+              <div class="flex justify-between text-xs">
+                <span class="font-medium text-slate-800 truncate">${idx + 1}. ${escapeHtml(tp.name)} ${tp.isMom ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-100 text-pink-700">🏠 ร้านแม่</span>' : ''}</span>
+                <span class="shrink-0 text-slate-600 font-semibold">${tp.qty} ชิ้น · ฿${tp.revenue.toLocaleString()}</span>
+              </div>
+              <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                <div class="h-full ${tp.isMom ? 'bg-pink-500' : 'bg-orange-500'} rounded-full" style="width:${pct}%"></div>
+              </div>
+            </div>`;
+        }).join('')}
     </div>`;
 }
 
@@ -419,7 +499,6 @@ export function renderAdminCoupons() {
 export function renderAdminStock() {
   populateFreeGiftProductSelect();
 
-  // แสดงกล่องแจ้งเตือนสต็อกใกล้หมด (<=3) & ยอดคนกดเตือนของเข้า
   const lowBox = document.getElementById('admin-low-stock-box');
   if (lowBox) {
     const lowItems = state.products
@@ -465,18 +544,24 @@ export function renderAdminStock() {
     const hasCost = cost !== undefined && cost !== '';
     const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
     const cap = getProductCapacity(p);
-    const bulkText = formatBulkTiers(p.bulkTiers);
     const waitCount = Number(p.restockCount || (p.restockVoters || []).length);
     const flashBadge = isFlashSaleActive(p)
       ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">⚡ Flash ฿${roundMoney(p.flashSalePrice)}</span>`
+      : '';
+    const momBadge = p.isMomShop
+      ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-pink-100 text-pink-700 border border-pink-300">🏠 ร้านแม่</span>`
       : '';
     const posBadge = p.displayMode === 'pin'
       ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">📌 อันดับ ${Number(p.pinOrder || 1)}</span>`
       : (p.displayMode === 'top'
           ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-blue-100 text-blue-700">⭐ โซนต้นๆ</span>`
           : '');
+    const costText = p.isMomShop
+      ? '· <span class="text-pink-600 font-medium">สินค้าร้านแม่ (ไม่นับต้นทุน)</span>'
+      : (hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>');
+
     return `
-      <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
+      <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5 ${p.isMomShop ? 'border-pink-200 bg-pink-50/20' : ''}">
         <div class="flex items-center gap-3 min-w-0">
           <div class="w-12 h-12 rounded-xl bg-orange-50/70 border border-slate-100 flex items-center justify-center overflow-hidden text-2xl shrink-0">
             ${renderProductThumb(p)}
@@ -484,6 +569,7 @@ export function renderAdminStock() {
           <div class="min-w-0">
             <div class="flex items-center gap-1.5 flex-wrap">
               <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
+              ${momBadge}
               ${flashBadge}
               ${posBadge}
               ${p.badge ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>` : ''}
@@ -491,11 +577,10 @@ export function renderAdminStock() {
             </div>
             <p class="text-xs text-slate-500 mt-0.5">
               🗂️ ${escapeHtml(p.macroCategory || 'อาหารและขนม')} › ${escapeHtml(p.category)} · ขาย ฿${p.price}
-              ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
+              ${costText}
               · 📦 ${cap} หน่วย
               · คงเหลือ <strong class="${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">${p.stock}</strong>
             </p>
-            ${bulkText ? `<p class="text-[11px] text-indigo-600 mt-0.5">🏷️ ลดเป็นช่วง: ${escapeHtml(bulkText)}</p>` : ''}
           </div>
         </div>
         <div class="flex items-center gap-1 shrink-0">
@@ -913,9 +998,9 @@ export const adminManageActions = {
   async saveProduct(e) {
     e.preventDefault();
     const id = document.getElementById('prod-id').value;
+    const isMomShop = !!document.getElementById('prod-is-mom-shop')?.checked;
     const costRaw = document.getElementById('prod-cost').value.trim();
     const capRaw = (document.getElementById('prod-capacity')?.value || '').trim();
-    const bulkRaw = (document.getElementById('prod-bulk-tiers')?.value || '').trim();
     const displayMode = document.getElementById('prod-display-mode')?.value || 'normal';
     const pinOrder = displayMode === 'pin'
       ? Math.max(1, Number(document.getElementById('prod-pin-order')?.value || 1))
@@ -934,7 +1019,7 @@ export const adminManageActions = {
       price: roundMoney(document.getElementById('prod-price').value),
       stock: Number(document.getElementById('prod-stock').value),
       capacity: capRaw ? Math.max(1, Number(capRaw)) : 0,
-      bulkTiers: parseBulkTiers(bulkRaw),
+      isMomShop,
       displayMode,
       pinOrder,
       flashSalePrice,
@@ -954,7 +1039,7 @@ export const adminManageActions = {
         const ref = await addDoc(collection(db, 'products'), data);
         prodId = ref.id;
       }
-      if (costRaw !== '') {
+      if (!isMomShop && costRaw !== '') {
         await setDoc(doc(db, 'settings', 'costs'), { [prodId]: roundMoney(costRaw) }, { merge: true });
       }
       this.resetProductForm();
@@ -998,8 +1083,9 @@ export const adminManageActions = {
 
     const capEl = document.getElementById('prod-capacity');
     if (capEl) capEl.value = Number(p.capacity || 0) > 0 ? p.capacity : '';
-    const bulkEl = document.getElementById('prod-bulk-tiers');
-    if (bulkEl) bulkEl.value = formatBulkTiers(p.bulkTiers);
+
+    const momChk = document.getElementById('prod-is-mom-shop');
+    if (momChk) momChk.checked = !!p.isMomShop;
 
     document.getElementById('prod-display-mode').value = p.displayMode || 'normal';
     document.getElementById('prod-pin-order').value = p.displayMode === 'pin' ? (p.pinOrder || 1) : '';
@@ -1034,8 +1120,8 @@ export const adminManageActions = {
     document.getElementById('prod-pin-order').value = '';
     const capEl = document.getElementById('prod-capacity');
     if (capEl) capEl.value = '';
-    const bulkEl = document.getElementById('prod-bulk-tiers');
-    if (bulkEl) bulkEl.value = '';
+    const momChk = document.getElementById('prod-is-mom-shop');
+    if (momChk) momChk.checked = false;
     const fpEl = document.getElementById('prod-flash-price');
     const feEl = document.getElementById('prod-flash-end');
     if (fpEl) fpEl.value = '';
@@ -1060,14 +1146,14 @@ export const adminManageActions = {
   async seedSampleProducts() {
     if (!confirm('เพิ่มสินค้าตัวอย่าง 8 รายการ ลงฐานข้อมูล?')) return;
     const samples = [
-      { name: 'มาม่าหมูสับ (ซอง)', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, capacity: 6, displayMode: 'top', pinOrder: 99, icon: '🍜', description: '', photoData: '' },
-      { name: 'ไวไวรสปรุงสำเร็จ', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, capacity: 6, displayMode: 'normal', pinOrder: 99, icon: '🥢', description: '', photoData: '' },
-      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, capacity: 25, displayMode: 'top', pinOrder: 99, icon: '🥔', description: '', photoData: '' },
-      { name: 'เยลลี่พิซซ่า', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 5, cost: 3.5, stock: 30, capacity: 2, displayMode: 'normal', pinOrder: 99, icon: '🍕', description: '', photoData: '' },
-      { name: 'เซตแก้ง่วงคาบบ่าย', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, capacity: 25, displayMode: 'pin', pinOrder: 1, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
-      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, capacity: 25, displayMode: 'normal', pinOrder: 99, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
-      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '🖊️', description: '', photoData: '' },
-      { name: 'ลิควิดเทปลบคำผิด', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '💸 ราคาพิเศษ', price: 25, cost: 18, stock: 8, capacity: 3, displayMode: 'normal', pinOrder: 99, icon: '📎', description: '', photoData: '' }
+      { name: 'มาม่าหมูสับ (ซอง)', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '🔥 ขายดี', price: 8, cost: 5.5, stock: 20, capacity: 6, isMomShop: false, displayMode: 'top', pinOrder: 99, icon: '🍜', description: '', photoData: '' },
+      { name: 'ไวไวรสปรุงสำเร็จ', macroCategory: 'อาหารและขนม', category: 'มาม่าดิบ', badge: '', price: 8, cost: 5.5, stock: 15, capacity: 6, isMomShop: false, displayMode: 'normal', pinOrder: 99, icon: '🥢', description: '', photoData: '' },
+      { name: 'เลย์รสมันฝรั่งแท้ (ซองเล็ก)', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '⭐ แนะนำ', price: 12, cost: 9, stock: 12, capacity: 25, isMomShop: false, displayMode: 'top', pinOrder: 99, icon: '🥔', description: '', photoData: '' },
+      { name: 'เยลลี่พิซซ่า', macroCategory: 'อาหารและขนม', category: 'ขนมขบเคี้ยว', badge: '✨ มาใหม่', price: 5, cost: 3.5, stock: 30, capacity: 2, isMomShop: false, displayMode: 'normal', pinOrder: 99, icon: '🍕', description: '', photoData: '' },
+      { name: 'เซตแก้ง่วงคาบบ่าย', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎁 เซตคอมโบ', price: 25, cost: 18, stock: 10, capacity: 25, isMomShop: false, displayMode: 'pin', pinOrder: 1, icon: '🎁', description: 'รวมขนมกรุบกรอบ 2 ซอง + ลูกอมเปรี้ยวตาสว่าง คุ้มกว่าซื้อแยก 5 บาท!', photoData: '' },
+      { name: 'ถุงสุ่มขนมลุ้นโชค 20฿', macroCategory: 'อาหารและขนม', category: 'เซตคอมโบ & ถุงสุ่ม', badge: '🎲 ถุงสุ่ม', price: 20, cost: 15, stock: 10, capacity: 25, isMomShop: false, displayMode: 'normal', pinOrder: 99, icon: '🎲', description: 'สุ่มขนม 2–3 ชิ้น มูลค่า 22–30 บาท ลุ้นรับของแถมพิเศษในถุง!', photoData: '' },
+      { name: 'ปากกาลูกลื่นน้ำเงิน 0.5', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '', price: 10, cost: 6, stock: 15, capacity: 3, isMomShop: false, displayMode: 'normal', pinOrder: 99, icon: '🖊️', description: '', photoData: '' },
+      { name: 'ลิควิดเทปลบคำผิด', macroCategory: 'เครื่องเขียน', category: 'เครื่องเขียน', badge: '💸 ราคาพิเศษ', price: 25, cost: 18, stock: 8, capacity: 3, isMomShop: false, displayMode: 'normal', pinOrder: 99, icon: '📎', description: '', photoData: '' }
     ];
     try {
       const costUpdates = {};
@@ -1125,6 +1211,10 @@ export const adminManageActions = {
         multiBuyDiscount: Math.max(0.01, roundMoney(document.getElementById('set-multibuy-discount')?.value || 2)),
         multiBuyMinItemPrice: Math.max(0, roundMoney(document.getElementById('set-multibuy-min-item')?.value || 0)),
         multiBuyMinSpend: Math.max(0, roundMoney(document.getElementById('set-multibuy-min-spend')?.value || 0)),
+        comboPromoEnabled: !!document.getElementById('set-combopromo-enabled')?.checked,
+        comboPromoProductId: document.getElementById('set-combopromo-product')?.value || '',
+        comboPromoMinSpend: Math.max(0, roundMoney(document.getElementById('set-combopromo-min')?.value || 0)),
+        comboPromoDiscount: Math.max(0.01, roundMoney(document.getElementById('set-combopromo-discount')?.value || 5)),
         freeGiftEnabled: !!document.getElementById('set-freegift-enabled')?.checked,
         freeGiftMinSpend: Math.max(1, roundMoney(document.getElementById('set-freegift-min')?.value || 30)),
         freeGiftProductId: document.getElementById('set-freegift-product')?.value || '',
