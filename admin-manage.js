@@ -284,10 +284,13 @@ export function renderAdminDashboard() {
 
   let ownRevenue = 0;
   let momRevenue = 0;
+  let preRevenue = 0;
   let totalCost = 0;
+  let preCost = 0;
   let totalDiscount = 0;
   let ownItemsSold = 0;
   let momItemsSold = 0;
+  let preItemsSold = 0;
   let missingCostCount = 0;
   const productStats = {};
 
@@ -301,6 +304,25 @@ export function renderAdminDashboard() {
       Number(o.discount || 0) +
       Number(o.stampDiscount || 0)
     );
+
+    if (o.isPreorder) {
+      preRevenue = roundMoney(preRevenue + orderTotal);
+      (o.items || []).forEach(it => {
+        const qty = Number(it.qty || 0);
+        const lineRev = roundMoney(Number(it.price || 0) * qty);
+        preItemsSold += qty;
+        const pid = it.productId;
+        const hasCost = pid && state.productCosts[pid] !== undefined && state.productCosts[pid] !== '';
+        const unitCost = hasCost ? Number(state.productCosts[pid] || 0) : 0;
+        if (!hasCost) missingCostCount++;
+        preCost = roundMoney(preCost + unitCost * qty);
+
+        if (!productStats[it.name]) productStats[it.name] = { name: it.name, qty: 0, revenue: 0, isPre: true };
+        productStats[it.name].qty += qty;
+        productStats[it.name].revenue = roundMoney(productStats[it.name].revenue + lineRev);
+      });
+      return;
+    }
 
     let orderMomGross = 0;
     (o.items || []).forEach(it => {
@@ -332,6 +354,8 @@ export function renderAdminDashboard() {
 
   const profit = roundMoney(ownRevenue - totalCost);
   const marginPct = ownRevenue > 0 ? ((profit / ownRevenue) * 100).toFixed(1) : '0.0';
+  const preProfit = roundMoney(preRevenue - preCost);
+  const preMarginPct = preRevenue > 0 ? ((preProfit / preRevenue) * 100).toFixed(1) : '0.0';
   const topProducts = Object.values(productStats).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const maxTopQty = topProducts[0]?.qty || 1;
 
@@ -343,8 +367,13 @@ export function renderAdminDashboard() {
     const dayOrders = verifiedOrders.filter(o => getOrderDateKey(o) === dk);
     let dayOwnRev = 0;
     let dayMomRev = 0;
+    let dayPreRev = 0;
     dayOrders.forEach(o => {
       const oTot = Number(o.total || 0);
+      if (o.isPreorder) {
+        dayPreRev = roundMoney(dayPreRev + oTot);
+        return;
+      }
       let oMom = 0;
       (o.items || []).forEach(it => {
         if (isMomItem(it)) oMom = roundMoney(oMom + Number(it.price || 0) * Number(it.qty || 0));
@@ -353,10 +382,11 @@ export function renderAdminDashboard() {
       dayMomRev = roundMoney(dayMomRev + mShare);
       dayOwnRev = roundMoney(dayOwnRev + Math.max(0, oTot - mShare));
     });
-    last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, ownRev: dayOwnRev, momRev: dayMomRev });
+    last7.push({ dk, label: dk.slice(5).replace('-', '/'), count: dayOrders.length, ownRev: dayOwnRev, momRev: dayMomRev, preRev: dayPreRev });
   }
   const maxOwnDayRev = Math.max(1, ...last7.map(x => x.ownRev));
   const maxMomDayRev = Math.max(1, ...last7.map(x => x.momRev));
+  const maxPreDayRev = Math.max(1, ...last7.map(x => x.preRev));
 
   const periodBtns = [
     ['today', 'วันนี้'], ['7d', '7 วันล่าสุด'], ['30d', '30 วันล่าสุด'], ['all', 'ทั้งหมด']
@@ -366,7 +396,7 @@ export function renderAdminDashboard() {
 
   box.innerHTML = `
     <div class="flex items-center justify-between flex-wrap gap-2">
-      <h3 class="font-bold text-sm text-slate-900">📊 สรุปยอดขาย & กำไรสุทธิ (แยกสินค้าร้านแม่)</h3>
+      <h3 class="font-bold text-sm text-slate-900">📊 สรุปยอดขาย & กำไรสุทธิ (แยกซื้อเอง / ร้านแม่ / รับหิ้ว)</h3>
       <div class="flex gap-1.5 flex-wrap">${periodBtns}</div>
     </div>
 
@@ -379,19 +409,14 @@ export function renderAdminDashboard() {
 
     ${missingCostCount > 0 ? `
       <div class="px-3.5 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-800 text-xs">
-        💡 มีสินค้าซื้อเองบางรายการยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกในแท็บ <strong>🏷️ สต็อก</strong> เพื่อให้คำนวณกำไรสุทธิได้เป๊ะครับ
+        💡 มีสินค้าบางรายการยังไม่ได้ใส่ <strong>"ราคาทุน"</strong> — กดไปกรอกในแท็บ <strong>🏷️ สต็อก</strong> หรือ <strong>⭐ รับหิ้ว</strong> เพื่อให้คำนวณกำไรสุทธิได้เป๊ะครับ
       </div>` : ''}
 
-    <div class="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+    <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
       <div class="bg-white p-3.5 rounded-2xl border">
         <p class="text-[11px] text-slate-500">รายได้สินค้าซื้อเอง</p>
         <p class="text-lg sm:text-xl font-bold text-orange-600 mt-0.5">฿${ownRevenue.toLocaleString()}</p>
-        <p class="text-[10px] text-slate-400 mt-0.5">${ownItemsSold} ชิ้น</p>
-      </div>
-      <div class="bg-white p-3.5 rounded-2xl border">
-        <p class="text-[11px] text-slate-500">ต้นทุนรวม (ซื้อเอง)</p>
-        <p class="text-lg sm:text-xl font-bold text-slate-700 mt-0.5">฿${totalCost.toLocaleString()}</p>
-        <p class="text-[10px] text-slate-400 mt-0.5">ไม่รวมสินค้าร้านแม่</p>
+        <p class="text-[10px] text-slate-400 mt-0.5">${ownItemsSold} ชิ้น · ทุน ฿${totalCost.toLocaleString()}</p>
       </div>
       <div class="bg-white p-3.5 rounded-2xl border border-emerald-200 bg-emerald-50/30">
         <p class="text-[11px] text-emerald-700 font-medium">กำไรสุทธิ (ซื้อเอง)</p>
@@ -403,43 +428,70 @@ export function renderAdminDashboard() {
         <p class="text-lg sm:text-xl font-bold text-pink-600 mt-0.5">฿${momRevenue.toLocaleString()}</p>
         <p class="text-[10px] text-pink-600 mt-0.5">${momItemsSold} ชิ้น (แยกไม่นับทุน)</p>
       </div>
-      <div class="bg-white p-3.5 rounded-2xl border col-span-2 sm:col-span-1">
-        <p class="text-[11px] text-slate-500">ส่วนลดที่ใช้ไป</p>
+      <div class="bg-white p-3.5 rounded-2xl border border-indigo-200 bg-indigo-50/30">
+        <p class="text-[11px] text-indigo-700 font-medium">⭐ รายได้สินค้ารับหิ้ว</p>
+        <p class="text-lg sm:text-xl font-bold text-indigo-600 mt-0.5">฿${preRevenue.toLocaleString()}</p>
+        <p class="text-[10px] text-indigo-600 mt-0.5">${preItemsSold} ชิ้น · ทุน ฿${preCost.toLocaleString()}</p>
+      </div>
+      <div class="bg-white p-3.5 rounded-2xl border border-indigo-200 bg-indigo-50/50">
+        <p class="text-[11px] text-indigo-800 font-medium">⭐ กำไรสุทธิรับหิ้ว</p>
+        <p class="text-lg sm:text-xl font-bold ${preProfit >= 0 ? 'text-indigo-700' : 'text-rose-600'} mt-0.5">฿${preProfit.toLocaleString()}</p>
+        <p class="text-[10px] text-indigo-700 mt-0.5">อัตรากำไร ${preMarginPct}%</p>
+      </div>
+      <div class="bg-white p-3.5 rounded-2xl border">
+        <p class="text-[11px] text-slate-500">ส่วนลดที่ใช้ไปรวม</p>
         <p class="text-lg sm:text-xl font-bold text-violet-600 mt-0.5">฿${totalDiscount.toLocaleString()}</p>
         <p class="text-[10px] text-slate-400 mt-0.5">โปรพ่วง / ซื้อเหมา / โค้ด</p>
       </div>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
       <div class="bg-white p-4 rounded-2xl border space-y-2.5">
-        <h4 class="font-bold text-sm">📅 รายได้สินค้าซื้อเอง (7 วันล่าสุด)</h4>
+        <h4 class="font-bold text-sm">📅 รายได้ซื้อเอง (7 วัน)</h4>
         <div class="space-y-2">
           ${last7.map(d => {
             const pct = d.ownRev > 0 ? Math.max(4, Math.round((d.ownRev / maxOwnDayRev) * 100)) : 0;
             return `
               <div class="flex items-center gap-2 text-xs">
-                <span class="w-12 text-slate-500 shrink-0">${d.label}</span>
+                <span class="w-11 text-slate-500 shrink-0">${d.label}</span>
                 <div class="flex-1 h-4 bg-slate-100 rounded-lg overflow-hidden">
                   <div class="h-full bg-emerald-500 rounded-lg transition-all" style="width:${pct}%"></div>
                 </div>
-                <span class="w-20 text-right font-medium text-slate-700 shrink-0">฿${d.ownRev.toLocaleString()}</span>
+                <span class="w-16 text-right font-medium text-slate-700 shrink-0">฿${d.ownRev.toLocaleString()}</span>
               </div>`;
           }).join('')}
         </div>
       </div>
 
       <div class="bg-white p-4 rounded-2xl border border-pink-200 space-y-2.5">
-        <h4 class="font-bold text-sm text-pink-800">🏠 รายได้สินค้าร้านแม่ (7 วันล่าสุด)</h4>
+        <h4 class="font-bold text-sm text-pink-800">🏠 รายได้ร้านแม่ (7 วัน)</h4>
         <div class="space-y-2">
           ${last7.map(d => {
             const pct = d.momRev > 0 ? Math.max(4, Math.round((d.momRev / maxMomDayRev) * 100)) : 0;
             return `
               <div class="flex items-center gap-2 text-xs">
-                <span class="w-12 text-slate-500 shrink-0">${d.label}</span>
+                <span class="w-11 text-slate-500 shrink-0">${d.label}</span>
                 <div class="flex-1 h-4 bg-pink-50 rounded-lg overflow-hidden">
                   <div class="h-full bg-pink-500 rounded-lg transition-all" style="width:${pct}%"></div>
                 </div>
-                <span class="w-20 text-right font-medium text-pink-700 shrink-0">฿${d.momRev.toLocaleString()}</span>
+                <span class="w-16 text-right font-medium text-pink-700 shrink-0">฿${d.momRev.toLocaleString()}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-2xl border border-indigo-200 space-y-2.5">
+        <h4 class="font-bold text-sm text-indigo-800">⭐ รายได้รับหิ้ว (7 วัน)</h4>
+        <div class="space-y-2">
+          ${last7.map(d => {
+            const pct = d.preRev > 0 ? Math.max(4, Math.round((d.preRev / maxPreDayRev) * 100)) : 0;
+            return `
+              <div class="flex items-center gap-2 text-xs">
+                <span class="w-11 text-slate-500 shrink-0">${d.label}</span>
+                <div class="flex-1 h-4 bg-indigo-50 rounded-lg overflow-hidden">
+                  <div class="h-full bg-indigo-500 rounded-lg transition-all" style="width:${pct}%"></div>
+                </div>
+                <span class="w-16 text-right font-medium text-indigo-700 shrink-0">฿${d.preRev.toLocaleString()}</span>
               </div>`;
           }).join('')}
         </div>
@@ -451,14 +503,18 @@ export function renderAdminDashboard() {
       ${topProducts.length === 0 ? '<p class="text-xs text-slate-400 py-4 text-center">ยังไม่มีข้อมูลยอดขายที่ยืนยันแล้วในช่วงเวลานี้</p>' :
         topProducts.map((tp, idx) => {
           const pct = Math.round((tp.qty / maxTopQty) * 100);
+          const tag = tp.isPre
+            ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700">⭐ รับหิ้ว</span>'
+            : (tp.isMom ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-100 text-pink-700">🏠 ร้านแม่</span>' : '');
+          const barCls = tp.isPre ? 'bg-indigo-500' : (tp.isMom ? 'bg-pink-500' : 'bg-orange-500');
           return `
             <div class="space-y-1">
               <div class="flex justify-between text-xs">
-                <span class="font-medium text-slate-800 truncate">${idx + 1}. ${escapeHtml(tp.name)} ${tp.isMom ? '<span class="text-[10px] px-1.5 py-0.5 rounded-full bg-pink-100 text-pink-700">🏠 ร้านแม่</span>' : ''}</span>
+                <span class="font-medium text-slate-800 truncate">${idx + 1}. ${escapeHtml(tp.name)} ${tag}</span>
                 <span class="shrink-0 text-slate-600 font-semibold">${tp.qty} ชิ้น · ฿${tp.revenue.toLocaleString()}</span>
               </div>
               <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                <div class="h-full ${tp.isMom ? 'bg-pink-500' : 'bg-orange-500'} rounded-full" style="width:${pct}%"></div>
+                <div class="h-full ${barCls} rounded-full" style="width:${pct}%"></div>
               </div>
             </div>`;
         }).join('')}
@@ -780,9 +836,10 @@ export const adminManageActions = {
 
   switchAdminTab(tab) {
     state.adminTab = tab;
-    ['picking', 'orders', 'completed', 'trash', 'stock', 'dashboard', 'coupons', 'requests', 'members', 'settings'].forEach(t => {
-      document.getElementById('admin-tab-' + t).classList.toggle('hidden', t !== tab);
+    ['picking', 'orders', 'completed', 'trash', 'stock', 'preorder', 'dashboard', 'coupons', 'requests', 'members', 'settings'].forEach(t => {
+      document.getElementById('admin-tab-' + t)?.classList.toggle('hidden', t !== tab);
       const btn = document.getElementById('tab-btn-' + t);
+      if (!btn) return;
       const rel = t === 'orders' ? ' relative' : '';
       btn.className = (t === tab
         ? 'py-2.5 px-1 rounded-xl bg-orange-500 text-white'

@@ -1,15 +1,16 @@
 import {
-  collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, runTransaction, serverTimestamp
+  collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { db } from "./config.js";
 import { escapeHtml, generatePromptPayPayload, compressImage, getBangkokNow, sendDiscordNotification } from "./utils.js";
 import { formatThaiDate } from "./calendar.js";
-import { state, roundMoney, calculateCouponDiscount, renderProductMedia, renderProductThumb } from "./state.js";
+import { state, roundMoney, calculateCouponDiscount, getBadgeStyle, renderProductMedia, renderProductThumb } from "./state.js";
+import { openImageCropper } from "./cropper.js";
 
-// เก็บตัวแปรของระบบรับหิ้วไว้ใน state โดยไม่ต้องแก้ state.js
 state.preorderProducts = state.preorderProducts || [];
 state.preorderCart = state.preorderCart || {};
 state.preorderSelectedCat = 'ทั้งหมด';
+state.preorderImageDraft = undefined;
 state.approvingPreorderId = null;
 state.approvingDates = [];
 state.payingPreorderId = null;
@@ -47,7 +48,7 @@ export function renderPreorderStore() {
     return;
   }
 
-  // จัดกลุ่มตามชื่อร้าน (หมวดสินค้า) ไม่มีแถวแนะนำ/ขายดี
+  // จัดกลุ่มตามชื่อร้าน (หมวดสินค้า)
   const grouped = {};
   list.forEach(p => {
     const shopName = p.category || 'ร้านทั่วไป';
@@ -138,22 +139,35 @@ export function renderAdminPreorderStock() {
     box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ยังไม่มีสินค้ารับหิ้วครับ</div>';
     return;
   }
-  box.innerHTML = state.preorderProducts.map(p => `
-    <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-11 h-11 rounded-xl bg-indigo-50 border flex items-center justify-center overflow-hidden text-xl shrink-0">
-          ${renderProductThumb(p)}
+  box.innerHTML = state.preorderProducts.map(p => {
+    const cost = state.productCosts[p.id];
+    const hasCost = cost !== undefined && cost !== '';
+    const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
+    return `
+      <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-12 h-12 rounded-xl bg-indigo-50 border flex items-center justify-center overflow-hidden text-xl shrink-0">
+            ${renderProductThumb(p)}
+          </div>
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
+              ${p.badge ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${getBadgeStyle(p.badge)}">${escapeHtml(p.badge)}</span>` : ''}
+            </div>
+            <p class="text-xs text-slate-500 mt-0.5">
+              🏪 ${escapeHtml(p.category || 'ร้านทั่วไป')} · ขาย ฿${p.price}
+              ${hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>'}
+              · รับจองอีก <strong>${p.stock}</strong>
+            </p>
+          </div>
         </div>
-        <div class="min-w-0">
-          <p class="font-semibold text-sm truncate">${escapeHtml(p.name)}</p>
-          <p class="text-xs text-slate-500">🏪 ${escapeHtml(p.category || 'ร้านทั่วไป')} · ฿${p.price} · รับจองได้อีก <strong>${p.stock}</strong></p>
+        <div class="flex items-center gap-1 shrink-0">
+          <button onclick="app.adjustPreorderStock('${p.id}', 5)" class="px-2 h-8 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">+5</button>
+          <button onclick="app.editPreorderProduct('${p.id}')" class="px-2.5 h-8 rounded-lg bg-blue-50 text-blue-700 text-xs">แก้</button>
+          <button onclick="app.deletePreorderProduct('${p.id}')" class="px-2.5 h-8 rounded-lg bg-rose-50 text-rose-600 text-xs">ลบ</button>
         </div>
-      </div>
-      <div class="flex items-center gap-1 shrink-0">
-        <button onclick="app.adjustPreorderStock('${p.id}', 5)" class="px-2 h-8 rounded-lg bg-emerald-50 text-emerald-700 text-xs font-bold">+5</button>
-        <button onclick="app.deletePreorderProduct('${p.id}')" class="px-2.5 h-8 rounded-lg bg-rose-50 text-rose-600 text-xs">ลบ</button>
-      </div>
-    </div>`).join('');
+      </div>`;
+  }).join('');
 }
 
 export const preorderActions = {
@@ -252,7 +266,6 @@ export const preorderActions = {
     state.approvingDates = Array.isArray(o.approvedDates) ? [...o.approvedDates] : [];
     document.getElementById('adm-pre-order-info').textContent = `${o.orderCode} · ${o.customerName} (${o.room})`;
 
-    // สร้างตัวเลือกวันล่วงหน้า 14 วัน (เว้นเสาร์-อาทิตย์)
     const dates = [];
     const base = new Date(state.currentDateKey + 'T00:00:00Z');
     for (let i = 1; i <= 14; i++) {
@@ -284,7 +297,6 @@ export const preorderActions = {
     if (idx >= 0) state.approvingDates.splice(idx, 1);
     else state.approvingDates.push(dk);
     state.approvingDates.sort();
-    // re-render
     const btns = [...document.querySelectorAll('#adm-pre-dates-list button')].map(b => b.getAttribute('onclick').match(/'([^']+)'/)?.[1]).filter(Boolean);
     this.renderApprovePreorderDates(btns);
   },
@@ -304,7 +316,7 @@ export const preorderActions = {
     }
   },
 
-  // --- ลูกค้าเลือกวัน + ชำระเงินรับหิ้วที่อนุมัติแล้ว ---
+  // --- ลูกค้าเลือกวัน + ชำระเงินรับหิ้ว ---
   openPayPreorderModal(orderId) {
     const o = (state.myOrders || []).find(x => x.id === orderId);
     if (!o || o.status !== 'preorder_approved') return;
@@ -390,7 +402,7 @@ export const preorderActions = {
     }
   },
 
-  // --- แอดมินจัดการสต็อกรับหิ้ว ---
+  // --- แอดมินจัดการสต็อกรับหิ้ว (รูป 1:1 + ป้ายกำกับ + ราคาทุน + แก้ไข) ---
   async addPreorderCategory(e) {
     e.preventDefault();
     const inp = document.getElementById('new-preorder-cat');
@@ -408,22 +420,107 @@ export const preorderActions = {
     await setDoc(doc(db, 'settings', 'shop'), { preorderCategories: cur.filter((_, i) => i !== idx) }, { merge: true });
   },
 
+  async handlePreorderImageSelect(e) {
+    const input = e.target;
+    const file = input.files[0];
+    if (!file) return;
+    input.value = '';
+    try {
+      const cropped = await openImageCropper({
+        file,
+        shape: 'square',
+        outputSize: 600,
+        quality: 0.85,
+        title: '✂️ จัดกรอบรูปสินค้ารับหิ้ว (1:1)',
+        subtitle: 'ลากจัดตำแหน่งและซูมให้พอดีกรอบสี่เหลี่ยม'
+      });
+      if (!cropped) return;
+      state.preorderImageDraft = cropped;
+      document.getElementById('pre-prod-img-preview').innerHTML = `<img src="${cropped}" class="w-full h-full object-contain bg-white" alt="">`;
+      document.getElementById('pre-prod-remove-img-btn').classList.remove('hidden');
+    } catch {
+      alert('อ่านไฟล์รูปไม่สำเร็จ กรุณาลองเลือกรูปใหม่ครับ');
+    }
+  },
+
+  removePreorderImage() {
+    state.preorderImageDraft = '';
+    const inp = document.getElementById('pre-prod-img-input');
+    if (inp) inp.value = '';
+    const prev = document.getElementById('pre-prod-img-preview');
+    if (prev) prev.innerHTML = '📷';
+    document.getElementById('pre-prod-remove-img-btn')?.classList.add('hidden');
+  },
+
   async savePreorderProduct(e) {
     e.preventDefault();
+    const id = (document.getElementById('pre-prod-id')?.value || '').trim();
+    const costRaw = (document.getElementById('pre-prod-cost')?.value || '').trim();
+    const data = {
+      name: document.getElementById('pre-prod-name').value.trim(),
+      category: document.getElementById('pre-prod-category').value,
+      badge: document.getElementById('pre-prod-badge')?.value || '',
+      price: roundMoney(document.getElementById('pre-prod-price').value),
+      stock: Number(document.getElementById('pre-prod-stock').value || 10),
+      icon: document.getElementById('pre-prod-icon').value.trim() || '⭐'
+    };
+    if (state.preorderImageDraft !== undefined) data.photoData = state.preorderImageDraft;
+    else if (!id) data.photoData = '';
+    if (!id) data.createdAt = serverTimestamp();
+
     try {
-      await addDoc(collection(db, 'preorderProducts'), {
-        name: document.getElementById('pre-prod-name').value.trim(),
-        category: document.getElementById('pre-prod-category').value,
-        price: roundMoney(document.getElementById('pre-prod-price').value),
-        stock: Number(document.getElementById('pre-prod-stock').value || 10),
-        icon: document.getElementById('pre-prod-icon').value.trim() || '⭐',
-        photoData: '',
-        createdAt: serverTimestamp()
-      });
-      document.getElementById('preorder-product-form').reset();
+      let prodId = id;
+      if (id) {
+        await updateDoc(doc(db, 'preorderProducts', id), data);
+      } else {
+        const ref = await addDoc(collection(db, 'preorderProducts'), data);
+        prodId = ref.id;
+      }
+      if (costRaw !== '') {
+        await setDoc(doc(db, 'settings', 'costs'), { [prodId]: roundMoney(costRaw) }, { merge: true });
+      }
+      this.resetPreorderForm();
     } catch (err) {
-      alert('เพิ่มสินค้ารับหิ้วไม่สำเร็จ: ' + err.message);
+      alert('บันทึกสินค้ารับหิ้วไม่สำเร็จ: ' + err.message);
     }
+  },
+
+  editPreorderProduct(id) {
+    const p = state.preorderProducts.find(x => x.id === id);
+    if (!p) return;
+    state.preorderImageDraft = undefined;
+    document.getElementById('pre-prod-id').value = p.id;
+    document.getElementById('pre-prod-name').value = p.name || '';
+    document.getElementById('pre-prod-category').value = p.category || '';
+    if (document.getElementById('pre-prod-badge')) document.getElementById('pre-prod-badge').value = p.badge || '';
+    document.getElementById('pre-prod-price').value = p.price || '';
+    if (document.getElementById('pre-prod-cost')) document.getElementById('pre-prod-cost').value = state.productCosts[p.id] ?? '';
+    document.getElementById('pre-prod-stock').value = p.stock ?? 0;
+    document.getElementById('pre-prod-icon').value = p.icon || '';
+
+    const prev = document.getElementById('pre-prod-img-preview');
+    const remBtn = document.getElementById('pre-prod-remove-img-btn');
+    if (p.photoData && p.photoData.startsWith('data:image/')) {
+      prev.innerHTML = `<img src="${p.photoData}" class="w-full h-full object-contain bg-white" alt="">`;
+      remBtn.classList.remove('hidden');
+    } else {
+      prev.innerHTML = '📷';
+      remBtn.classList.add('hidden');
+    }
+    const titleEl = document.getElementById('preorder-form-title');
+    if (titleEl) titleEl.textContent = '✏️ แก้ไขสินค้ารับหิ้ว';
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  },
+
+  resetPreorderForm() {
+    document.getElementById('preorder-product-form')?.reset();
+    if (document.getElementById('pre-prod-id')) document.getElementById('pre-prod-id').value = '';
+    state.preorderImageDraft = undefined;
+    if (document.getElementById('pre-prod-img-input')) document.getElementById('pre-prod-img-input').value = '';
+    if (document.getElementById('pre-prod-img-preview')) document.getElementById('pre-prod-img-preview').innerHTML = '📷';
+    document.getElementById('pre-prod-remove-img-btn')?.classList.add('hidden');
+    const titleEl = document.getElementById('preorder-form-title');
+    if (titleEl) titleEl.textContent = '➕ เพิ่มสินค้ารับหิ้วใหม่';
   },
 
   async adjustPreorderStock(id, delta) {

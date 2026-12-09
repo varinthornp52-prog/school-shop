@@ -1236,7 +1236,7 @@
           <button onclick="app.switchAdminTab('completed')" id="tab-btn-completed" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">✅ สำเร็จ</button>
           <button onclick="app.switchAdminTab('trash')" id="tab-btn-trash" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🗑️ ถังขยะ</button>
           <button onclick="app.switchAdminTab('stock')" id="tab-btn-stock" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🏷️ สต็อก</button>
-
+<button onclick="app.switchAdminTab('preorder')" id="tab-btn-preorder" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">⭐ รับหิ้ว</button>
           <button onclick="app.switchAdminTab('dashboard')" id="tab-btn-dashboard" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">📊 กำไร</button>
           <button onclick="app.switchAdminTab('coupons')" id="tab-btn-coupons" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">🎟️ ส่วนลด</button>
           <button onclick="app.switchAdminTab('requests')" id="tab-btn-requests" class="py-2.5 px-1 rounded-xl bg-white border text-slate-600">💡 รีเควสต์</button>
@@ -1420,38 +1420,65 @@
           </div>
 
           <div id="admin-stock-list" class="space-y-2"></div>
-
-          <!-- โซนจัดการสต็อก "รับหิ้ว" (แยกจากสินค้าหน้าหลักอย่างสิ้นเชิง) -->
-          <div class="bg-indigo-50/60 border-2 border-indigo-200 rounded-2xl p-4 space-y-4 mt-6">
-            <div>
-              <h3 class="font-bold text-base text-indigo-900">⭐ จัดการสต็อกโซน "รับหิ้ว" (แยกจากหน้าหลัก)</h3>
-              <p class="text-xs text-indigo-700">หมวดหมู่ในโซนนี้คือ "ชื่อร้าน" ที่รับหิ้วหรือเพื่อนฝากขาย (ไม่มีหมวดใหญ่)</p>
-            </div>
-
-            <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
-              <h4 class="font-bold text-xs text-slate-800">🏪 รายชื่อร้านรับหิ้ว (หมวดหมู่)</h4>
-              <div id="admin-preorder-cat-list" class="flex flex-wrap gap-2"></div>
-              <form onsubmit="app.addPreorderCategory(event)" class="flex gap-2">
-                <input id="new-preorder-cat" required placeholder="เพิ่มชื่อร้าน เช่น ร้านชานมหน้าโรงเรียน..." class="flex-1 px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-indigo-400">
-                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">+ เพิ่มร้าน</button>
-              </form>
-            </div>
-
-            <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
-              <h4 class="font-bold text-xs text-slate-800">➕ เพิ่มสินค้ารับหิ้วใหม่</h4>
-              <form id="preorder-product-form" onsubmit="app.savePreorderProduct(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-                <input id="pre-prod-name" required placeholder="ชื่อสินค้ารับหิ้ว" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
-                <select id="pre-prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
-                <input id="pre-prod-price" type="number" min="0.01" step="0.01" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
-                <input id="pre-prod-stock" type="number" min="0" required placeholder="จำนวนที่เปิดรับจอง" class="px-3 py-2 rounded-xl border">
-                <input id="pre-prod-icon" placeholder="อีโมจิ (เช่น 🧋)" class="px-3 py-2 rounded-xl border">
-                <button type="submit" class="col-span-2 sm:col-span-1 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">+ เพิ่มลงหน้ารับหิ้ว</button>
-              </form>
-            </div>
-
-            <div id="admin-preorder-stock-list" class="space-y-2"></div>
-          </div>
         </div>
+
+        <!-- Tab ใหม่: จัดการสต็อก "รับหิ้ว" แยกต่างหาก -->
+        <div id="admin-tab-preorder" class="hidden space-y-4">
+          <div class="bg-indigo-50/70 border border-indigo-200 rounded-2xl p-4">
+            <h3 class="font-bold text-base text-indigo-900">⭐ จัดการสต็อกโซน "รับหิ้ว"</h3>
+            <p class="text-xs text-indigo-700">หมวดหมู่ในโซนนี้คือชื่อร้านที่รับหิ้ว · รองรับรูปสินค้า 1:1, ป้ายกำกับ และราคาทุนแยกกราฟกำไร</p>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border space-y-2.5">
+            <h4 class="font-bold text-sm text-slate-800">🏪 รายชื่อร้านรับหิ้ว (หมวดหมู่)</h4>
+            <div id="admin-preorder-cat-list" class="flex flex-wrap gap-2"></div>
+            <form onsubmit="app.addPreorderCategory(event)" class="flex gap-2">
+              <input id="new-preorder-cat" required placeholder="เพิ่มชื่อร้าน เช่น ร้านชานมหน้าโรงเรียน..." class="flex-1 px-3 py-2 rounded-xl border text-xs sm:text-sm outline-none focus:ring-2 focus:ring-indigo-400">
+              <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shrink-0">+ เพิ่มร้าน</button>
+            </form>
+          </div>
+
+          <div class="bg-white p-4 rounded-2xl border space-y-3">
+            <h4 id="preorder-form-title" class="font-bold text-sm text-slate-800">➕ เพิ่มสินค้ารับหิ้วใหม่</h4>
+            <form id="preorder-product-form" onsubmit="app.savePreorderProduct(event)" class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-sm">
+              <input id="pre-prod-id" type="hidden">
+              <input id="pre-prod-name" required placeholder="ชื่อสินค้ารับหิ้ว" class="col-span-2 sm:col-span-1 px-3 py-2 rounded-xl border">
+              <select id="pre-prod-category" class="px-3 py-2 rounded-xl border bg-white"></select>
+              <select id="pre-prod-badge" class="px-3 py-2 rounded-xl border bg-white">
+                <option value="">ไม่มีป้ายกำกับ</option>
+                <option value="⭐ แนะนำ">⭐ แนะนำ</option>
+                <option value="🔥 ขายดี">🔥 ขายดี</option>
+                <option value="✨ มาใหม่">✨ มาใหม่</option>
+                <option value="💸 ราคาพิเศษ">💸 ราคาพิเศษ</option>
+              </select>
+              <input id="pre-prod-price" type="number" min="0.01" step="0.01" required placeholder="ราคาขาย (บาท)" class="px-3 py-2 rounded-xl border">
+              <input id="pre-prod-cost" type="number" min="0" step="0.01" placeholder="ราคาทุน (เห็นเฉพาะคุณ)" class="px-3 py-2 rounded-xl border bg-emerald-50/40 border-emerald-200">
+              <input id="pre-prod-stock" type="number" min="0" required placeholder="จำนวนที่เปิดรับจอง" class="px-3 py-2 rounded-xl border">
+              <input id="pre-prod-icon" placeholder="อีโมจิ (เช่น 🧋) กรณีไม่ลงรูป" class="col-span-2 sm:col-span-3 px-3 py-2 rounded-xl border">
+
+              <div class="col-span-full bg-slate-50 border border-dashed border-slate-300 rounded-xl p-3 flex items-center gap-3">
+                <div id="pre-prod-img-preview" class="w-16 h-16 rounded-xl bg-white border flex items-center justify-center overflow-hidden text-2xl shrink-0">📷</div>
+                <div class="min-w-0 flex-1 space-y-1">
+                  <p class="text-xs font-medium text-slate-700">รูปสินค้ารับหิ้ว (จัดกรอบ 1:1)</p>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <label for="pre-prod-img-input" class="inline-block px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer transition">เลือกรูป & จัดกรอบ</label>
+                    <button id="pre-prod-remove-img-btn" type="button" onclick="app.removePreorderImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-medium">ลบรูป</button>
+                  </div>
+                  <input id="pre-prod-img-input" type="file" accept="image/*" class="hidden" onchange="app.handlePreorderImageSelect(event)">
+                </div>
+              </div>
+
+              <div class="col-span-full flex gap-2">
+                <button type="submit" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm">บันทึกสินค้ารับหิ้ว</button>
+                <button type="button" onclick="app.resetPreorderForm()" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 text-sm">ล้างฟอร์ม</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="admin-preorder-stock-list" class="space-y-2"></div>
+        </div>
+
+
 
         <div id="admin-tab-dashboard" class="hidden space-y-3"></div>
 
