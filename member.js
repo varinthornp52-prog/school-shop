@@ -126,8 +126,13 @@ export function renderMyOrders() {
     return;
   }
 
+  const preStatusMap = {
+    preorder_pending: { label: '⭐ รอแอดมินอนุมัติรับหิ้ว', cls: 'bg-indigo-100 text-indigo-700' },
+    preorder_approved: { label: '⭐ อนุมัติแล้ว — รอเลือกวัน & ชำระเงิน', cls: 'bg-amber-100 text-amber-800' }
+  };
+
   listEl.innerHTML = orders.map(o => {
-    const st = statusMap[o.status] || statusMap.pending;
+    const st = preStatusMap[o.status] || statusMap[o.status] || statusMap.pending;
     const rf = o.refundStatus && o.refundStatus !== 'none' ? refundStatusMap[o.refundStatus] : null;
     const canCancel = o.status === 'pending' || o.status === 'confirmed';
 
@@ -141,7 +146,7 @@ export function renderMyOrders() {
               ${rf ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${rf.cls}">${rf.label}</span>` : ''}
             </div>
             <p class="text-xs text-slate-500 mt-0.5">
-              📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</strong> · ยอดสุทธิ <strong class="text-orange-600">฿${Number(o.total || 0).toLocaleString()}</strong>
+              📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : 'รอเลือกวัน'}</strong> · ยอดสุทธิ <strong class="text-orange-600">฿${Number(o.total || 0).toLocaleString()}</strong>
             </p>
           </div>
           ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0">ดูสลิป</button>` : ''}
@@ -150,6 +155,12 @@ export function renderMyOrders() {
         <div class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 space-y-0.5">
           ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${Number(it.price || 0) * Number(it.qty || 0)}</span></div>`).join('')}
         </div>
+
+        ${o.status === 'preorder_approved' ? `
+          <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-300 flex items-center justify-between gap-2 text-xs">
+            <span class="text-indigo-900 font-semibold">⭐ แอดมินอนุมัติรับหิ้วแล้ว! กดเลือกวันรับของและชำระเงินได้เลย</span>
+            <button onclick="app.openPayPreorderModal('${o.id}')" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shrink-0">เลือกวัน & จ่ายเงิน</button>
+          </div>` : ''}
 
         ${o.needsReschedule && o.status !== 'cancelled' && o.status !== 'delivered' ? `
           <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
@@ -169,7 +180,7 @@ export function renderMyOrders() {
           </button>` : ''}
 
         <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-          ${o.status !== 'cancelled'
+          ${o.status !== 'cancelled' && o.status !== 'preorder_pending' && o.status !== 'preorder_approved'
             ? `<button type="button" onclick="app.openPickupPassModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-semibold">
                 🎫 บัตรรับของ
               </button>`
@@ -300,7 +311,7 @@ export const memberActions = {
   },
 
   cancelProfileEdit() {
-    this.openProfileModal(false, false);
+    this.closeProfileModal();
   },
 
   async handleAvatarSelect(e) {
@@ -362,7 +373,6 @@ export const memberActions = {
     else if (isNew) data.photoData = '';
 
     if (isNew) {
-      // แต้มต้อนรับสมาชิกใหม่ (Endowed Progress Effect)
       data.stamps = Math.max(0, Number(state.settings.welcomeStamps || 0));
       data.bag = [];
       data.createdAt = serverTimestamp();
@@ -372,13 +382,12 @@ export const memberActions = {
       await setDoc(doc(db, 'users', state.user.uid), data, { merge: true });
       const myCode = getMyReferralCode(state.user.uid);
       setDoc(doc(db, 'referralCodes', myCode), { uid: state.user.uid, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
-      if (!state.pendingCheckout) this.openProfileModal(false, false);
+      if (!state.pendingCheckout) this.closeProfileModal();
     } catch (err) {
       alert('บันทึกข้อมูลไม่สำเร็จ: ' + err.message);
     }
   },
 
-  // กรอกโค้ดชวนเพื่อนหลังสมัคร (ภายใน 24 ชม.) — เพื่อนเจ้าของโค้ดจะได้ดาว
   async submitPostSignupReferral() {
     if (!state.user || !state.userProfile) return;
     if (state.settings.referralEnabled === false) return alert('ระบบชวนเพื่อนปิดใช้งานอยู่ครับ');
@@ -443,6 +452,7 @@ export const memberActions = {
   },
 
   openChangePasswordSection() {
+    document.getElementById('profile-modal').classList.remove('hidden');
     document.getElementById('profile-view-section').classList.add('hidden');
     document.getElementById('profile-edit-section').classList.add('hidden');
     document.getElementById('profile-password-section').classList.remove('hidden');
@@ -485,7 +495,7 @@ export const memberActions = {
       await updatePassword(state.user, newPw);
       document.getElementById('pw-change-form').reset();
       alert('เปลี่ยนรหัสผ่านเรียบร้อยแล้วครับ!');
-      this.openProfileModal(false, false);
+      this.closeProfileModal();
     } catch {
       errEl.textContent = 'รหัสผ่านปัจจุบันไม่ถูกต้องครับ';
       errEl.classList.remove('hidden');

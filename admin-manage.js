@@ -7,10 +7,7 @@ import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, ADMIN_UID } from "./config.js";
-import {
-  escapeHtml,
-  sendDiscordNotification
-} from "./utils.js";
+import { escapeHtml, sendDiscordNotification } from "./utils.js";
 import {
   state,
   reqStatusMap,
@@ -31,6 +28,8 @@ import { updateMemberHeaderUI } from "./member.js";
 import { openImageCropper } from "./cropper.js";
 import { applyShopTheme } from "./themes.js";
 import { isFlashSaleActive } from "./growth.js";
+
+state.selectedStockIds = state.selectedStockIds || new Set();
 
 function toDatetimeLocalValue(ms) {
   if (!ms || Number(ms) <= 0) return '';
@@ -56,7 +55,6 @@ export function populateFreeGiftProductSelect() {
   }
 }
 
-// ---------- แสดงผลตั้งค่าร้าน, ประกาศด่วน, ธีม, โปรโมชัน, ความจุ ----------
 export function applySettingsToUI() {
   const s = state.settings;
   const stampEnabled = s.stampEnabled !== false;
@@ -68,9 +66,8 @@ export function applySettingsToUI() {
   document.getElementById('storefront-pickup-text').textContent = s.pickupLocation || 'ห้อง ม.5/1';
   document.getElementById('checkout-pickup-text').textContent = s.pickupLocation || 'ห้อง ม.5/1';
   document.getElementById('success-pickup-note').textContent =
-    `มารับของตามวันที่เลือกที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่ปุ่ม "🧾 ออเดอร์"`;
+    `มารับของตามวันที่เลือกที่ ${s.pickupLocation || 'ห้อง ม.5/1'} ได้เลยครับ เช็กสถานะได้ที่แท็บ "ออเดอร์"`;
 
-  // แถบประกาศด่วนหน้าร้าน
   const annText = (s.announcementText || '').trim();
   const annBar = document.getElementById('announcement-bar');
   const annTextEl = document.getElementById('announcement-text');
@@ -338,7 +335,6 @@ export function renderAdminDashboard() {
   const topProducts = Object.values(productStats).sort((a, b) => b.qty - a.qty).slice(0, 5);
   const maxTopQty = topProducts[0]?.qty || 1;
 
-  // คำนวณกราฟรายวัน 7 วันล่าสุด แยกเป็น "ร้านตัวเอง" กับ "ร้านแม่"
   const last7 = [];
   for (let i = 6; i >= 0; i--) {
     const d = new Date(todayKey + 'T00:00:00Z');
@@ -535,18 +531,41 @@ export function renderAdminStock() {
     }
   }
 
+  const bulkBar = document.getElementById('admin-bulk-bar');
+  const bulkCount = document.getElementById('admin-bulk-count');
+  if (bulkBar && bulkCount) {
+    const cnt = state.selectedStockIds.size;
+    bulkCount.textContent = cnt;
+    bulkBar.classList.toggle('hidden', cnt === 0);
+  }
+
   const box = document.getElementById('admin-stock-list');
   if (!box) return;
   if (!state.products.length) {
     box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ยังไม่มีสินค้า กดปุ่ม "✨ ลงสินค้าตัวอย่าง" ด้านบนเพื่อเริ่มต้นได้เลยครับ</div>';
     return;
   }
-  box.innerHTML = state.products.map(p => {
+
+  const kw = (document.getElementById('admin-stock-search')?.value || '').trim().toLowerCase();
+  const visibleProducts = state.products.filter(p =>
+    !kw ||
+    (p.name || '').toLowerCase().includes(kw) ||
+    (p.category || '').toLowerCase().includes(kw) ||
+    (p.macroCategory || '').toLowerCase().includes(kw)
+  );
+
+  if (!visibleProducts.length) {
+    box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ไม่พบสินค้าที่ค้นหาครับ</div>';
+    return;
+  }
+
+  box.innerHTML = visibleProducts.map(p => {
     const cost = state.productCosts[p.id];
     const hasCost = cost !== undefined && cost !== '';
     const unitProfit = hasCost ? roundMoney(Number(p.price) - Number(cost)) : null;
     const cap = getProductCapacity(p);
     const waitCount = Number(p.restockCount || (p.restockVoters || []).length);
+    const isChecked = state.selectedStockIds.has(p.id);
     const flashBadge = isFlashSaleActive(p)
       ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-rose-600 text-white">⚡ Flash ฿${roundMoney(p.flashSalePrice)}</span>`
       : '';
@@ -563,8 +582,9 @@ export function renderAdminStock() {
       : (hasCost ? `· <span class="text-emerald-700">ทุน ฿${cost} (กำไร ฿${unitProfit})</span>` : '· <span class="text-amber-600">ยังไม่ลงทุน</span>');
 
     return `
-      <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5 ${p.isMomShop ? 'border-pink-200 bg-pink-50/20' : ''}">
-        <div class="flex items-center gap-3 min-w-0">
+      <div class="bg-white rounded-2xl border p-3 flex items-center justify-between gap-2.5 ${isChecked ? 'ring-2 ring-indigo-500 border-indigo-300 bg-indigo-50/20' : (p.isMomShop ? 'border-pink-200 bg-pink-50/20' : '')}">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="app.toggleStockSelect('${p.id}')" class="w-4 h-4 accent-indigo-600 shrink-0 cursor-pointer">
           <div class="w-12 h-12 rounded-xl bg-orange-50/70 border border-slate-100 flex items-center justify-center overflow-hidden text-2xl shrink-0">
             ${renderProductThumb(p)}
           </div>
@@ -596,12 +616,109 @@ export function renderAdminStock() {
   }).join('');
 }
 
-// ---------- คำสั่งจัดการระบบหลังบ้าน ----------
 export const adminManageActions = {
+  renderAdminStock() {
+    renderAdminStock();
+  },
+
+  toggleStockSelect(id) {
+    if (state.selectedStockIds.has(id)) state.selectedStockIds.delete(id);
+    else state.selectedStockIds.add(id);
+    renderAdminStock();
+  },
+
+  toggleSelectAllStock() {
+    const kw = (document.getElementById('admin-stock-search')?.value || '').trim().toLowerCase();
+    const visible = state.products.filter(p =>
+      !kw || (p.name || '').toLowerCase().includes(kw) || (p.category || '').toLowerCase().includes(kw) || (p.macroCategory || '').toLowerCase().includes(kw)
+    );
+    const allSelected = visible.length > 0 && visible.every(p => state.selectedStockIds.has(p.id));
+    visible.forEach(p => {
+      if (allSelected) state.selectedStockIds.delete(p.id);
+      else state.selectedStockIds.add(p.id);
+    });
+    renderAdminStock();
+  },
+
+  clearBulkSelection() {
+    state.selectedStockIds.clear();
+    renderAdminStock();
+  },
+
+  openBulkEditModal() {
+    const cnt = state.selectedStockIds.size;
+    if (!cnt) return;
+    document.getElementById('bulk-edit-subtitle').textContent = `กำลังแก้ไข ${cnt} รายการพร้อมกัน (ช่องไหนเว้นว่าง ระบบจะไม่เปลี่ยนค่านั้น)`;
+    document.getElementById('bulk-set-stock').value = '';
+    document.getElementById('bulk-add-stock').value = '';
+    document.getElementById('bulk-badge').value = '__KEEP__';
+    document.getElementById('bulk-mom-shop').value = '__KEEP__';
+
+    const macros = state.settings.macroCategories || ['อาหารและขนม', 'ของใช้ส่วนตัว', 'เครื่องเขียน', 'อาหารสัตว์', 'อื่นๆ'];
+    const cats = state.settings.categories || [];
+    document.getElementById('bulk-macro').innerHTML = '<option value="__KEEP__">-- ไม่เปลี่ยนแปลง --</option>' + macros.map(m => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+    document.getElementById('bulk-category').innerHTML = '<option value="__KEEP__">-- ไม่เปลี่ยนแปลง --</option>' + cats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    document.getElementById('admin-bulk-edit-modal').classList.remove('hidden');
+  },
+
+  async applyBulkEdit(e) {
+    e.preventDefault();
+    const ids = [...state.selectedStockIds];
+    if (!ids.length) return;
+
+    const setStockRaw = document.getElementById('bulk-set-stock').value.trim();
+    const addStockRaw = document.getElementById('bulk-add-stock').value.trim();
+    const macroVal = document.getElementById('bulk-macro').value;
+    const catVal = document.getElementById('bulk-category').value;
+    const badgeVal = document.getElementById('bulk-badge').value;
+    const momVal = document.getElementById('bulk-mom-shop').value;
+
+    try {
+      for (const id of ids) {
+        const p = state.products.find(x => x.id === id);
+        if (!p) continue;
+        const updates = {};
+        if (setStockRaw !== '') updates.stock = Math.max(0, Number(setStockRaw));
+        else if (addStockRaw !== '') updates.stock = Math.max(0, Number(p.stock || 0) + Number(addStockRaw));
+        if (macroVal !== '__KEEP__') updates.macroCategory = macroVal;
+        if (catVal !== '__KEEP__') updates.category = catVal;
+        if (badgeVal !== '__KEEP__') updates.badge = badgeVal;
+        if (momVal !== '__KEEP__') updates.isMomShop = momVal === 'true';
+
+        if (Object.keys(updates).length > 0) {
+          await updateDoc(doc(db, 'products', id), updates);
+        }
+      }
+      document.getElementById('admin-bulk-edit-modal').classList.add('hidden');
+      state.selectedStockIds.clear();
+      renderAdminStock();
+      alert(`✅ แก้ไขสินค้าทั้ง ${ids.length} รายการเรียบร้อยครับ!`);
+    } catch (err) {
+      alert('แก้ไขไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  async bulkDeleteProducts() {
+    const ids = [...state.selectedStockIds];
+    if (!ids.length) return;
+    if (!confirm(`ยืนยันลบสินค้าทั้ง ${ids.length} รายการที่เลือกออกจากร้านถาวร?`)) return;
+    try {
+      for (const id of ids) {
+        await deleteDoc(doc(db, 'products', id));
+      }
+      state.selectedStockIds.clear();
+      renderAdminStock();
+    } catch (err) {
+      alert('ลบไม่สำเร็จ: ' + err.message);
+    }
+  },
+
   openAdmin() {
     if (state.isAdmin) {
       document.getElementById('storefront-view').classList.add('hidden');
       document.getElementById('cart-bar').classList.add('hidden');
+      document.getElementById('preorder-cart-bar')?.classList.add('hidden');
+      document.getElementById('bottom-nav-bar')?.classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
       renderAllCalendars();
     } else {
@@ -635,6 +752,8 @@ export const adminManageActions = {
       this.closeLogin();
       document.getElementById('storefront-view').classList.add('hidden');
       document.getElementById('cart-bar').classList.add('hidden');
+      document.getElementById('preorder-cart-bar')?.classList.add('hidden');
+      document.getElementById('bottom-nav-bar')?.classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
       renderAllCalendars();
     } catch {
@@ -649,6 +768,7 @@ export const adminManageActions = {
   showStorefront() {
     document.getElementById('admin-view').classList.add('hidden');
     document.getElementById('storefront-view').classList.remove('hidden');
+    document.getElementById('bottom-nav-bar')?.classList.remove('hidden');
     updateCartBar();
     renderAllCalendars();
   },
@@ -848,7 +968,6 @@ export const adminManageActions = {
     if (confirm(`ลบโค้ดส่วนลด "${code}"?`)) await deleteDoc(doc(db, 'coupons', code));
   },
 
-  // จัดการหมวดใหญ่ (Macro Categories)
   async addMacroCategory(e) {
     e.preventDefault();
     const input = document.getElementById('new-macro-name');
@@ -900,7 +1019,6 @@ export const adminManageActions = {
     }
   },
 
-  // จัดการหมวดย่อย
   async addCategory(e) {
     e.preventDefault();
     const input = document.getElementById('new-cat-name');
@@ -956,7 +1074,6 @@ export const adminManageActions = {
     }
   },
 
-  // จัดการสินค้า
   togglePinOrderField() {
     const mode = document.getElementById('prod-display-mode')?.value || 'normal';
     const pinInput = document.getElementById('prod-pin-order');

@@ -58,6 +58,70 @@ import {
   renderAdminChatUI,
   extrasActions
 } from "./extras.js";
+import {
+  renderPreorderStore,
+  updatePreorderCartBar,
+  renderAdminPreorderStock,
+  preorderActions
+} from "./preorder.js";
+
+state.activeBottomTab = 'home';
+
+function syncBottomTabUI(tab) {
+  state.activeBottomTab = tab;
+  const views = {
+    home: document.getElementById('tab-view-home'),
+    preorder: document.getElementById('tab-view-preorder'),
+    orders: document.getElementById('tab-view-orders'),
+    me: document.getElementById('tab-view-me')
+  };
+  Object.entries(views).forEach(([k, el]) => {
+    if (el) el.classList.toggle('hidden', k !== tab);
+  });
+
+  ['home', 'preorder', 'orders', 'me'].forEach(k => {
+    const btn = document.getElementById('bnav-' + k);
+    if (!btn) return;
+    const active = k === tab;
+    btn.className = active
+      ? 'flex flex-col items-center justify-center gap-0.5 py-1.5 text-orange-600 font-semibold transition'
+      : 'flex flex-col items-center justify-center gap-0.5 py-1.5 text-slate-400 hover:text-slate-600 transition';
+  });
+
+  // ซ่อน/แสดงแถบตะกร้าตามแท็บที่อยู่
+  const cartBar = document.getElementById('cart-bar');
+  if (cartBar && tab !== 'home') cartBar.classList.add('hidden');
+  else updateCartBar();
+  updatePreorderCartBar();
+
+  if (tab === 'preorder') renderPreorderStore();
+  if (tab === 'orders') {
+    renderMyOrders();
+    renderAllCalendars();
+    renderStampWidgets();
+    renderLeaderboardSidebar();
+    // ย้ายกล่องออเดอร์เข้ามาแสดงในแท็บออเดอร์
+    const slot = document.getElementById('orders-tab-list-slot');
+    const list = document.getElementById('my-orders-list');
+    if (slot && list && list.parentElement !== slot) slot.appendChild(list);
+  }
+  if (tab === 'me') {
+    renderProfileView();
+    renderBagModal();
+    const profSlot = document.getElementById('me-tab-profile-slot');
+    const profView = document.getElementById('profile-view-section');
+    const bagSlot = document.getElementById('me-tab-bag-slot');
+    const bagList = document.getElementById('bag-items-list');
+    if (profSlot && profView && state.userProfile) {
+      profView.classList.remove('hidden');
+      if (profView.parentElement !== profSlot) profSlot.appendChild(profView);
+    }
+    if (bagSlot && bagList && bagList.parentElement !== bagSlot) bagSlot.appendChild(bagList);
+    document.getElementById('me-tab-guest-box')?.classList.toggle('hidden', !!state.user);
+    document.getElementById('me-tab-member-box')?.classList.toggle('hidden', !state.user);
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
 
 // รวมคำสั่งทุกโมดูลเข้าสู่ window.app
 window.app = {
@@ -70,7 +134,24 @@ window.app = {
   ...cropperActions,
   ...growthActions,
   ...extrasActions,
+  ...preorderActions,
   renderAdminChatList: renderAdminChatUI,
+  switchBottomTab(tab) {
+    if ((tab === 'orders' || tab === 'me') && !state.user && !state.expressMode) {
+      this.openMemberAuth();
+      return;
+    }
+    syncBottomTabUI(tab);
+  },
+  openMyOrders() {
+    if (!state.user) return this.openMemberAuth();
+    syncBottomTabUI('orders');
+  },
+  openBagModal() {
+    this.closeCustomerSettingsMenu?.();
+    if (!state.user) return this.openMemberAuth();
+    syncBottomTabUI('me');
+  },
   switchAdminTab(tab) {
     adminManageActions.switchAdminTab.call(this, tab);
     document.getElementById('tab-btn-orders')?.classList.add('relative');
@@ -85,7 +166,6 @@ function subscribeLeaderboard(monthKey) {
   });
 }
 
-// ปิดเมนูตั้งค่าลูกค้าอัตโนมัติเมื่อคลิกพื้นที่อื่นนอกเมนู
 document.addEventListener('click', (e) => {
   const btn = document.getElementById('customer-settings-btn');
   const menu = document.getElementById('customer-settings-dropdown');
@@ -95,7 +175,7 @@ document.addEventListener('click', (e) => {
   }
 });
 
-// ---------- เริ่มการทำงาน Real-time Listeners และนาฬิกา ----------
+// ---------- เริ่มการทำงาน Real-time Listeners ----------
 applyShopTheme(state.settings.theme);
 subscribeDailyStats(state.currentDateKey);
 subscribeLeaderboard(getMonthKey(state.currentDateKey));
@@ -103,6 +183,7 @@ renderAllCalendars();
 renderStampWidgets();
 renderLeaderboardSidebar();
 applyExpressModeUI();
+syncBottomTabUI('home');
 
 let resizeTimer = null;
 window.addEventListener('resize', () => {
@@ -125,21 +206,18 @@ setInterval(() => {
   tickFlashSaleCountdown();
 }, 1000);
 
-// ฟังลิงก์ Discord Webhook ตลอดเวลา
 onSnapshot(doc(db, 'settings', 'integrations'), (snap) => {
   state.discordWebhookUrl = snap.exists() ? (snap.data().discordWebhookUrl || '') : '';
   const input = document.getElementById('set-discord-webhook');
   if (input) input.value = state.discordWebhookUrl;
 });
 
-// ฟังรายการรีวิวสินค้าทั้งหมด
 onSnapshot(collection(db, 'reviews'), (snap) => {
   state.reviews = snap.docs.map(d => ({ id: d.id, ...d.data() }));
   window.app.renderProducts();
   renderProductDetailModal();
 });
 
-// ฟังการตั้งค่าซ่อนชื่อบนบอร์ดนักช้อป
 onSnapshot(collection(db, 'leaderboardPrivacy'), (snap) => {
   const hiddenSet = new Set();
   snap.docs.forEach(d => {
@@ -148,12 +226,9 @@ onSnapshot(collection(db, 'leaderboardPrivacy'), (snap) => {
   state.hiddenLeaderboardUids = hiddenSet;
   renderLeaderboardSidebar();
   const hideChk = document.getElementById('prof-hide-leaderboard');
-  if (hideChk && state.user) {
-    hideChk.checked = hiddenSet.has(state.user.uid);
-  }
+  if (hideChk && state.user) hideChk.checked = hiddenSet.has(state.user.uid);
 });
 
-// ฟังรายการรีเควสต์ของที่อยากกิน
 onSnapshot(collection(db, 'requests'), (snap) => {
   const all = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
@@ -161,7 +236,6 @@ onSnapshot(collection(db, 'requests'), (snap) => {
 
   state.allRequests = all;
   state.requests = all.filter(r => !r.isDeleted);
-
   renderRequestsModal();
   renderAdminRequests();
   const badge = document.getElementById('request-badge-count');
@@ -172,7 +246,6 @@ onSnapshot(collection(db, 'requests'), (snap) => {
   }
 });
 
-// ฟังค่าตั้งค่าร้าน, ประกาศด่วน, ธีมเทศกาล, หมวดใหญ่/ย่อย, โปรโมชัน และความจุ
 onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   if (snap.exists()) {
     const data = snap.data();
@@ -180,12 +253,9 @@ onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
       ...state.settings,
       ...data,
       closedDeliveryDates: Array.isArray(data.closedDeliveryDates) ? data.closedDeliveryDates : [],
-      categories: Array.isArray(data.categories) && data.categories.length > 0
-        ? data.categories
-        : state.settings.categories,
-      macroCategories: Array.isArray(data.macroCategories) && data.macroCategories.length > 0
-        ? data.macroCategories
-        : state.settings.macroCategories
+      categories: Array.isArray(data.categories) && data.categories.length > 0 ? data.categories : state.settings.categories,
+      macroCategories: Array.isArray(data.macroCategories) && data.macroCategories.length > 0 ? data.macroCategories : state.settings.macroCategories,
+      preorderCategories: Array.isArray(data.preorderCategories) ? data.preorderCategories : []
     };
   }
   applySettingsToUI();
@@ -193,9 +263,20 @@ onSnapshot(doc(db, 'settings', 'shop'), (snap) => {
   renderCategories();
   renderAdminMacroCategories();
   renderAdminCategories();
+  renderPreorderStore();
+  renderAdminPreorderStock();
 });
 
-// ฟังรายการสินค้าทั้งหมด
+// ฟังสินค้ารับหิ้ว
+onSnapshot(collection(db, 'preorderProducts'), (snap) => {
+  state.preorderProducts = snap.docs
+    .map(d => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.category || '').localeCompare(b.category || '', 'th') || (a.name || '').localeCompare(b.name || '', 'th'));
+  renderPreorderStore();
+  renderAdminPreorderStock();
+});
+
+// ฟังสินค้าหลัก
 onSnapshot(collection(db, 'products'), (snap) => {
   state.products = snap.docs
     .map(d => ({ id: d.id, ...d.data() }))
@@ -209,12 +290,8 @@ onSnapshot(collection(db, 'products'), (snap) => {
   updateCartBar();
   renderProductDetailModal();
   renderBagModal();
-}, (err) => {
-  document.getElementById('products-grid').innerHTML =
-    `<div class="col-span-full text-center py-10 text-rose-500 text-sm">เชื่อมต่อฐานข้อมูลไม่ได้ (${escapeHtml(err.message)})</div>`;
 });
 
-// ฟังสถานะการเข้าสู่ระบบ (สมาชิก & แอดมิน)
 onAuthStateChanged(auth, (user) => {
   clearUserListeners();
   state.user = user && !user.isAnonymous ? user : null;
@@ -229,9 +306,7 @@ onAuthStateChanged(auth, (user) => {
   state.allChats = [];
   state.activeAdminChatUid = null;
 
-  if (state.user && state.expressMode) {
-    state.expressMode = false;
-  }
+  if (state.user && state.expressMode) state.expressMode = false;
 
   renderRequestsModal();
   renderBagModal();
@@ -242,6 +317,7 @@ onAuthStateChanged(auth, (user) => {
     renderStampWidgets();
     renderLeaderboardSidebar();
     renderProductDetailModal();
+    syncBottomTabUI(state.activeBottomTab);
     return;
   }
 
@@ -256,10 +332,7 @@ onAuthStateChanged(auth, (user) => {
     window.app.renderProducts();
     renderProductDetailModal();
     renderBagModal();
-
-    if (state.userProfile && !document.getElementById('profile-view-section').classList.contains('hidden')) {
-      renderProfileView();
-    }
+    if (state.userProfile) renderProfileView();
 
     if (!state.userProfile && !state.isAdmin) {
       window.app.openProfileModal(true, true);
@@ -287,25 +360,21 @@ onAuthStateChanged(auth, (user) => {
 
   if (state.isAdmin) {
     document.getElementById('admin-user-email').textContent = `แอดมิน: ${state.user.email}`;
-
     state.unsubs.costs = onSnapshot(doc(db, 'settings', 'costs'), (snap) => {
       state.productCosts = snap.exists() ? snap.data() : {};
       renderAdminStock();
       renderAdminDashboard();
     });
-
     state.unsubs.coupons = onSnapshot(collection(db, 'coupons'), (snap) => {
       state.coupons = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))
         .sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
       renderAdminCoupons();
     });
-
     state.unsubs.allChats = onSnapshot(collection(db, 'chats'), (snap) => {
       state.allChats = snap.docs.map(d => ({ id: d.id, ...d.data() }));
       renderAdminChatUI();
     });
-
     const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'));
     state.unsubs.orders = onSnapshot(ordQ, (snap) => {
       state.orders = snap.docs.map(d => ({ id: d.id, ...d.data() }));
@@ -317,7 +386,6 @@ onAuthStateChanged(auth, (user) => {
       renderAdminDashboard();
       renderAllCalendars();
     });
-
     state.unsubs.members = onSnapshot(collection(db, 'users'), (snap) => {
       state.members = snap.docs
         .map(d => ({ id: d.id, ...d.data() }))

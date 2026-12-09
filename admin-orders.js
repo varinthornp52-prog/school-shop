@@ -18,10 +18,10 @@ import {
 import { syncMonthlyLeaderboard } from "./engagement.js";
 
 function findProductForItem(it) {
-  return state.products.find(p => p.id === it.productId || p.name === it.name);
+  return state.products.find(p => p.id === it.productId || p.name === it.name)
+    || (state.preorderProducts || []).find(p => p.id === it.productId || p.name === it.name);
 }
 
-// การ์ดสินค้าสี่เหลี่ยมพร้อมรูปสำหรับหน้าออเดอร์แอดมิน
 function renderOrderItemsVisualGrid(items) {
   if (!Array.isArray(items) || !items.length) return '';
   return `
@@ -42,7 +42,6 @@ function renderOrderItemsVisualGrid(items) {
     </div>`;
 }
 
-// ---------- ลบออเดอร์ที่หมดอายุ 30 วันอัตโนมัติ (ถังขยะ & สำเร็จแล้ว) ----------
 export function autoPurgeExpiredOrders() {
   if (!state.isAdmin) return;
   const now = Date.now();
@@ -58,7 +57,6 @@ export function autoPurgeExpiredOrders() {
   });
 }
 
-// ---------- Tab 1: ใบจัดของ + เช็กลิสต์จัดของรายถุง ----------
 export function renderPickingList() {
   const box = document.getElementById('admin-tab-picking');
   if (!box) return;
@@ -72,14 +70,11 @@ export function renderPickingList() {
     return;
   }
 
-  // สรุปยอดรวมสินค้าที่ต้องหยิบทั้งหมด
   const summaryMap = {};
   activeOrders.forEach(o => {
     (o.items || []).forEach(it => {
       const key = it.productId || it.name;
-      if (!summaryMap[key]) {
-        summaryMap[key] = { name: it.name, productId: it.productId, qty: 0 };
-      }
+      if (!summaryMap[key]) summaryMap[key] = { name: it.name, productId: it.productId, qty: 0 };
       summaryMap[key].qty += Number(it.qty || 0);
     });
   });
@@ -108,7 +103,6 @@ export function renderPickingList() {
       </div>
     </div>`;
 
-  // เช็กลิสต์จัดของรายถุง (ติ๊กสินค้าทีละชิ้นภายในถุงของแต่ละคน)
   const bagsHtml = activeOrders.map(o => {
     const items = o.items || [];
     const checks = state.pickingItemChecks[o.id] || {};
@@ -160,7 +154,6 @@ export function renderPickingList() {
   box.innerHTML = summaryHtml + bagsHtml;
 }
 
-// ---------- Tab 4: ถังขยะ ----------
 export function renderAdminTrash() {
   const box = document.getElementById('admin-trash-list');
   const sumEl = document.getElementById('admin-trash-summary');
@@ -190,7 +183,6 @@ export function renderAdminTrash() {
   }).join('');
 }
 
-// ---------- คำสั่งจัดการออเดอร์ (window.app) ----------
 export const adminOrderActions = {
   togglePickingItemCheck(orderId, itemIdx) {
     if (!state.pickingItemChecks[orderId]) state.pickingItemChecks[orderId] = {};
@@ -226,6 +218,7 @@ export const adminOrderActions = {
 
     const activeAll = state.orders.filter(o => !o.isTrashed && o.status !== 'delivered');
     const refundPendingCount = activeAll.filter(o => o.refundStatus === 'requested' || o.refundStatus === 'need_info').length;
+    const preorderCount = activeAll.filter(o => o.status === 'preorder_pending' || o.status === 'preorder_approved').length;
 
     if (tabRefundBadge) {
       tabRefundBadge.textContent = refundPendingCount;
@@ -239,6 +232,7 @@ export const adminOrderActions = {
 
     const filterDefs = [
       ['all', `ทั้งหมด (${activeAll.length})`],
+      ['preorder', `⭐ รับหิ้ว (${preorderCount})`],
       ['pending', `รอตรวจสลิป (${activeAll.filter(o => o.status === 'pending').length})`],
       ['confirmed', `ยืนยันแล้ว (${activeAll.filter(o => o.status === 'confirmed').length})`],
       ['refund_pending', `💸 รอคืนเงิน (${refundPendingCount})`],
@@ -250,7 +244,6 @@ export const adminOrderActions = {
       `).join('');
     }
 
-    // ตัวกรองตามวันจัดส่ง
     const dateSet = [...new Set(activeAll.map(o => o.deliveryDate).filter(Boolean))].sort();
     if (state.orderDateFilter !== 'all' && !dateSet.includes(state.orderDateFilter)) {
       state.orderDateFilter = 'all';
@@ -276,6 +269,7 @@ export const adminOrderActions = {
 
     const kw = (document.getElementById('admin-orders-search')?.value || '').trim().toLowerCase();
     const filtered = activeAll.filter(o => {
+      if (state.orderFilter === 'preorder' && o.status !== 'preorder_pending' && o.status !== 'preorder_approved') return false;
       if (state.orderFilter === 'pending' && o.status !== 'pending') return false;
       if (state.orderFilter === 'confirmed' && o.status !== 'confirmed') return false;
       if (state.orderFilter === 'cancelled' && o.status !== 'cancelled') return false;
@@ -298,8 +292,13 @@ export const adminOrderActions = {
       return;
     }
 
+    const preStatusMap = {
+      preorder_pending: { label: '⭐ รออนุมัติรับหิ้ว', cls: 'bg-indigo-100 text-indigo-700' },
+      preorder_approved: { label: '⭐ อนุมัติแล้ว (รอลูกค้าจ่าย)', cls: 'bg-amber-100 text-amber-800' }
+    };
+
     listEl.innerHTML = filtered.map(o => {
-      const st = statusMap[o.status] || statusMap.pending;
+      const st = preStatusMap[o.status] || statusMap[o.status] || statusMap.pending;
       const rf = o.refundStatus && o.refundStatus !== 'none' ? refundStatusMap[o.refundStatus] : null;
       return `
         <div class="bg-white rounded-2xl border p-4 space-y-3">
@@ -316,7 +315,7 @@ export const adminOrderActions = {
                 👤 ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room || '-')} ${o.contact && o.contact !== '-' ? `· ${escapeHtml(o.contact)}` : ''}
               </p>
               <p class="text-xs text-slate-500 mt-0.5">
-                📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</strong>
+                📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : 'รอเลือกวัน'}</strong>
                 · ยอดสุทธิ <strong class="text-orange-600 text-sm">฿${Number(o.total || 0).toLocaleString()}</strong>
                 ${o.capacityUsed ? `· 📦 ${o.capacityUsed} หน่วย` : ''}
               </p>
@@ -328,10 +327,11 @@ export const adminOrderActions = {
             </div>
           </div>
 
-          <!-- การ์ดสินค้าพร้อมรูป (เหมือนหน้าร้าน) -->
           ${renderOrderItemsVisualGrid(o.items)}
 
           <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+            ${o.status === 'preorder_pending' ? `<button onclick="app.openAdminApprovePreorderModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">⭐ อนุมัติ & เลือกวันส่ง</button>` : ''}
+            ${o.status === 'preorder_approved' ? `<button onclick="app.openAdminApprovePreorderModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-amber-100 text-amber-800 font-semibold">📅 แก้วันที่เปิดให้ลูกค้า</button>` : ''}
             ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold">✅ ยืนยันสลิป</button>` : ''}
             ${o.status === 'confirmed' ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📦 ส่งมอบแล้ว</button>` : ''}
             ${o.refundStatus === 'requested' ? `<button onclick="app.openAdminRefundModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold">💸 โอนเงินคืน</button>` : ''}
@@ -392,13 +392,11 @@ export const adminOrderActions = {
         const updates = { status: nextStatus };
         if (nextStatus === 'delivered') updates.deliveredAt = serverTimestamp();
 
-        // นับยอดขายจริง (soldCount) อัตโนมัติเมื่อยืนยันสลิปครั้งแรก
         if ((nextStatus === 'confirmed' || nextStatus === 'delivered') && !data.soldCounted) {
           updates.soldCounted = true;
           itemsToCount = Array.isArray(data.items) ? data.items : [];
         }
 
-        // แจกแต้มสะสมเมื่อยืนยันสลิปครั้งแรก (เฉพาะสมาชิก ไม่ใช่โหมดสั่งด่วน)
         if ((nextStatus === 'confirmed' || nextStatus === 'delivered') && !data.isExpress && data.userId && !data.stampsAwarded) {
           const earn = calculateEarnedStamps(data.total);
           if (earn > 0) {
@@ -413,7 +411,7 @@ export const adminOrderActions = {
         tx.update(oRef, updates);
       });
 
-      if (itemsToCount && itemsToCount.length) {
+      if (itemsToCount && itemsToCount.length && !o.isPreorder) {
         for (const it of itemsToCount) {
           if (it.productId && Number(it.qty) > 0) {
             updateDoc(doc(db, 'products', it.productId), { soldCount: increment(Number(it.qty)) }).catch(() => {});
