@@ -876,7 +876,7 @@ export const storeActions = {
     } else {
       const u = state.userProfile;
       document.getElementById('checkout-member-info').textContent =
-        `${u.nickname} (${u.firstName}) · ${u.classRoom} · รหัส ${u.studentId} · ${u.contact}`;
+      `${u.nickname} (${u.firstName}) · ${u.classRoom} · โทร ${u.phone || '-'} · ${u.contact}`;
       document.getElementById('checkout-pickup-text').textContent = pickupLoc;
     }
 
@@ -1160,6 +1160,7 @@ export const storeActions = {
           customerName: isExp ? expressName : u.nickname,
           firstName: isExp ? '' : u.firstName,
           studentId: isExp ? '' : u.studentId,
+          phone: isExp ? '' : (u.phone || ''),
           room: isExp ? 'โหมดสั่งด่วน' : u.classRoom,
           contact: isExp ? '-' : u.contact,
           pickup: pickupVal,

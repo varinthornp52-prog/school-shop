@@ -82,9 +82,14 @@ export function renderPickingList() {
 
   const summaryHtml = `
     <div class="bg-white rounded-2xl border p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex items-center justify-between flex-wrap gap-2">
         <h3 class="font-bold text-sm text-slate-900">📋 สรุปของที่ต้องเตรียมทั้งหมด (${activeOrders.length} ถุง)</h3>
-        <span class="text-xs font-semibold text-orange-600">${summaryItems.reduce((s, x) => s + x.qty, 0)} ชิ้นรวม</span>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="app.exportPreorderOrdersImage()" class="text-xs px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">
+            🖼️ พิมพ์ใบสรุปรับหิ้ว (รูปภาพ)
+          </button>
+          <span class="text-xs font-semibold text-orange-600">${summaryItems.reduce((s, x) => s + x.qty, 0)} ชิ้นรวม</span>
+        </div>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         ${summaryItems.map(it => {
@@ -116,11 +121,13 @@ export function renderPickingList() {
           <div>
             <div class="flex items-center gap-1.5 flex-wrap">
               <span class="font-bold text-sm text-slate-900">🛍️ ${escapeHtml(o.customerName)} (${escapeHtml(o.room || '-')})</span>
+              ${o.isPreorder ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">⭐ รับหิ้ว</span>' : ''}
               <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">${escapeHtml(o.orderCode)}</span>
               <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${st.cls}">${st.label}</span>
             </div>
             <p class="text-xs text-slate-500 mt-0.5">
               📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</strong>
+              ${o.phone ? ` · 📞 ${escapeHtml(o.phone)}` : ''}
               · ติ๊กแล้ว <strong>${checkedCount}/${items.length}</strong> รายการ
             </p>
             ${o.note ? `<p class="text-xs text-amber-700 mt-0.5">📝 ${escapeHtml(o.note)}</p>` : ''}
@@ -218,7 +225,7 @@ export const adminOrderActions = {
 
     const activeAll = state.orders.filter(o => !o.isTrashed && o.status !== 'delivered');
     const refundPendingCount = activeAll.filter(o => o.refundStatus === 'requested' || o.refundStatus === 'need_info').length;
-    const preorderCount = activeAll.filter(o => o.status === 'preorder_pending' || o.status === 'preorder_approved').length;
+    const preorderCount = activeAll.filter(o => o.isPreorder && o.status !== 'cancelled').length;
 
     if (tabRefundBadge) {
       tabRefundBadge.textContent = refundPendingCount;
@@ -269,7 +276,7 @@ export const adminOrderActions = {
 
     const kw = (document.getElementById('admin-orders-search')?.value || '').trim().toLowerCase();
     const filtered = activeAll.filter(o => {
-      if (state.orderFilter === 'preorder' && o.status !== 'preorder_pending' && o.status !== 'preorder_approved') return false;
+      if (state.orderFilter === 'preorder' && !o.isPreorder) return false;
       if (state.orderFilter === 'pending' && o.status !== 'pending') return false;
       if (state.orderFilter === 'confirmed' && o.status !== 'confirmed') return false;
       if (state.orderFilter === 'cancelled' && o.status !== 'cancelled') return false;
@@ -279,7 +286,8 @@ export const adminOrderActions = {
         const match =
           (o.orderCode || '').toLowerCase().includes(kw) ||
           (o.customerName || '').toLowerCase().includes(kw) ||
-          (o.room || '').toLowerCase().includes(kw);
+          (o.room || '').toLowerCase().includes(kw) ||
+          (o.phone || '').toLowerCase().includes(kw);
         if (!match) return false;
       }
       return true;
@@ -292,13 +300,13 @@ export const adminOrderActions = {
       return;
     }
 
-    const preStatusMap = {
-      preorder_pending: { label: '⭐ รออนุมัติรับหิ้ว', cls: 'bg-indigo-100 text-indigo-700' },
-      preorder_approved: { label: '⭐ อนุมัติแล้ว (รอลูกค้าจ่าย)', cls: 'bg-amber-100 text-amber-800' }
+    const legacyMap = {
+      preorder_pending: { label: '⏳ จองเก่า (แจ้งลูกค้าให้สั่งใหม่แล้ว)', cls: 'bg-amber-100 text-amber-800' },
+      preorder_approved: { label: '⏳ จองเก่า (แจ้งลูกค้าให้สั่งใหม่แล้ว)', cls: 'bg-amber-100 text-amber-800' }
     };
 
     listEl.innerHTML = filtered.map(o => {
-      const st = preStatusMap[o.status] || statusMap[o.status] || statusMap.pending;
+      const st = legacyMap[o.status] || statusMap[o.status] || statusMap.pending;
       const rf = o.refundStatus && o.refundStatus !== 'none' ? refundStatusMap[o.refundStatus] : null;
       return `
         <div class="bg-white rounded-2xl border p-4 space-y-3">
@@ -306,16 +314,17 @@ export const adminOrderActions = {
             <div>
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-bold text-sm text-slate-900">${escapeHtml(o.orderCode)}</span>
+                ${o.isPreorder ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">⭐ รับหิ้ว</span>' : ''}
                 <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${st.cls}">${st.label}</span>
                 ${rf ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${rf.cls}">${rf.label}</span>` : ''}
                 ${o.isExpress ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">⚡ สั่งด่วน</span>' : ''}
                 ${o.needsReschedule ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-rose-100 text-rose-700">รอเลือกวันใหม่</span>' : ''}
               </div>
               <p class="text-xs text-slate-700 font-medium mt-1">
-                👤 ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room || '-')} ${o.contact && o.contact !== '-' ? `· ${escapeHtml(o.contact)}` : ''}
+                👤 ${escapeHtml(o.customerName)} ${o.firstName ? `(${escapeHtml(o.firstName)})` : ''} · ${escapeHtml(o.room || '-')} ${o.phone ? `· 📞 ${escapeHtml(o.phone)}` : ''} ${o.contact && o.contact !== '-' ? `· ${escapeHtml(o.contact)}` : ''}
               </p>
               <p class="text-xs text-slate-500 mt-0.5">
-                📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : 'รอเลือกวัน'}</strong>
+                📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</strong>
                 · ยอดสุทธิ <strong class="text-orange-600 text-sm">฿${Number(o.total || 0).toLocaleString()}</strong>
                 ${o.capacityUsed ? `· 📦 ${o.capacityUsed} หน่วย` : ''}
               </p>
@@ -330,8 +339,6 @@ export const adminOrderActions = {
           ${renderOrderItemsVisualGrid(o.items)}
 
           <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
-            ${o.status === 'preorder_pending' ? `<button onclick="app.openAdminApprovePreorderModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold">⭐ อนุมัติ & เลือกวันส่ง</button>` : ''}
-            ${o.status === 'preorder_approved' ? `<button onclick="app.openAdminApprovePreorderModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-amber-100 text-amber-800 font-semibold">📅 แก้วันที่เปิดให้ลูกค้า</button>` : ''}
             ${o.status === 'pending' ? `<button onclick="app.updateOrderStatus('${o.id}', 'confirmed')" class="text-xs px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold">✅ ยืนยันสลิป</button>` : ''}
             ${o.status === 'confirmed' ? `<button onclick="app.updateOrderStatus('${o.id}', 'delivered')" class="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">📦 ส่งมอบแล้ว</button>` : ''}
             ${o.refundStatus === 'requested' ? `<button onclick="app.openAdminRefundModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold">💸 โอนเงินคืน</button>` : ''}

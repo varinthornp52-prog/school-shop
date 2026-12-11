@@ -70,6 +70,10 @@
               <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 21a4 4 0 01-4-4V5a2 2 0 012-2h4a2 2 0 012 2v12a4 4 0 01-4 4zm0 0h12a2 2 0 002-2v-4a2 2 0 00-2-2h-2.343M11 7.343l1.657-1.657a2 2 0 012.828 0l2.829 2.829a2 2 0 010 2.828l-8.486 8.485M7 17h.01"/></svg>
               <span class="font-medium">ปรับความละเอียดธีม</span>
             </button>
+            <button onclick="app.openCustomerTrashModal()" class="dropdown-item-btn w-full text-left px-3.5 py-2.5 hover:bg-slate-50 flex items-center gap-2.5 text-slate-700">
+              <svg class="w-4 h-4 text-slate-500 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+              <span class="font-medium">ถังขยะประวัติออเดอร์ (รีทุกเดือน)</span>
+            </button>
             <div class="border-t border-slate-100 my-1"></div>
             <button onclick="app.closeCustomerSettingsMenu(); app.openAdmin()" class="dropdown-item-btn w-full text-left px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2.5 text-slate-500">
               <svg class="w-4 h-4 text-slate-400 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
@@ -201,7 +205,7 @@
     <div id="tab-view-preorder" class="hidden space-y-4">
       <div class="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-indigo-900 text-xs sm:text-sm">
         <p class="font-bold">⭐ โซนสินค้ารับหิ้ว / เพื่อนฝากขาย</p>
-        <p class="mt-0.5 text-xs text-indigo-700">กดจองได้หลายรายการพร้อมกัน ยังไม่ต้องโอนเงิน — รอแอดมินอนุมัติและแจ้งวันที่สะดวกก่อนค่อยเลือกวันรับและชำระเงินครับ</p>
+        <p class="mt-0.5 text-xs text-indigo-700">เลือกสินค้า เลือกวันรับของ และสแกนจ่ายเงินได้ทันที </p>
       </div>
       <div id="preorder-category-tabs" class="flex gap-2 overflow-x-auto no-scrollbar pb-1"></div>
       <div id="preorder-products-grid" class="space-y-5">
@@ -288,12 +292,12 @@
 
   <!-- แถบตะกร้าจองรับหิ้ว (วางเหนือแถบเมนูด้านล่าง) -->
   <div id="preorder-cart-bar" class="hidden fixed bottom-20 inset-x-0 z-30 px-4">
-    <div onclick="app.submitPreorderBooking()" class="max-w-xl mx-auto bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl shadow-lg shadow-indigo-500/30 p-3.5 flex items-center justify-between cursor-pointer transition">
+    <div onclick="app.openPreorderCheckout()" class="max-w-xl mx-auto bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl shadow-lg shadow-indigo-500/30 p-3.5 flex items-center justify-between cursor-pointer transition">
       <div class="flex items-center gap-3">
         <span id="preorder-cart-count" class="bg-white text-indigo-700 font-bold text-sm w-8 h-8 rounded-xl flex items-center justify-center">0</span>
         <div>
-          <p class="text-xs text-indigo-100">ตะกร้าจองรับหิ้ว</p>
-          <p class="font-semibold text-sm">กดส่งคำขอจอง (รออนุมัติ)</p>
+          <p class="text-xs text-indigo-100">ตะกร้ารับหิ้วของคุณ</p>
+          <p class="font-semibold text-sm">กดเพื่อเลือกวันรับของ & จ่ายเงิน</p>
         </div>
       </div>
       <span id="preorder-cart-total" class="font-bold text-lg">฿0</span>
@@ -611,8 +615,8 @@
             <span id="prof-view-firstname" class="font-medium text-slate-900 text-right">-</span>
           </div>
           <div class="flex justify-between gap-2 border-b border-slate-200/70 pb-2">
-            <span class="text-slate-500">เลขประจำตัวนักเรียน</span>
-            <span id="prof-view-student-id" class="font-medium text-slate-900 text-right">-</span>
+            <span class="text-slate-500">เบอร์โทรศัพท์</span>
+            <span id="prof-view-phone" class="font-medium text-slate-900 text-right">-</span>
           </div>
           <div class="flex justify-between gap-2 border-b border-slate-200/70 pb-2">
             <span class="text-slate-500">ช่องทางติดต่อ</span>
@@ -703,10 +707,18 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1.5">สถานะผู้ใช้งาน *</label>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="prof-role-student-btn" type="button" onclick="app.selectProfileRole('student')" class="py-2 rounded-xl bg-orange-500 text-white font-semibold text-xs shadow-sm">🎓 นักเรียน</button>
+            <button id="prof-role-teacher-btn" type="button" onclick="app.selectProfileRole('teacher')" class="py-2 rounded-xl bg-slate-100 text-slate-600 font-medium text-xs">👩‍🏫 คุณครู</button>
+          </div>
+        </div>
+
+        <div id="prof-student-fields" class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">ระดับชั้น *</label>
-            <select id="prof-grade" required class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+            <select id="prof-grade" class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
               <option value="ม.1">ม.1</option>
               <option value="ม.2">ม.2</option>
               <option value="ม.3">ม.3</option>
@@ -721,10 +733,15 @@
           </div>
         </div>
 
+        <div id="prof-teacher-fields" class="hidden">
+          <label class="block text-xs font-medium text-indigo-700 mb-1">ห้องพักครู *</label>
+          <input id="prof-teacher-room" type="text" placeholder="เช่น ห้องพักครูหมวดคณิตศาสตร์ / อาคาร 3" class="w-full px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50/30 outline-none focus:ring-2 focus:ring-indigo-400">
+        </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">เลขประจำตัวนักเรียน *</label>
-            <input id="prof-student-id" required type="text" inputmode="numeric" pattern="[0-9]{4,6}" placeholder="เช่น 45123" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+            <label class="block text-xs font-medium text-slate-600 mb-1">เบอร์โทรศัพท์ *</label>
+            <input id="prof-phone" required type="tel" inputmode="numeric" pattern="[0-9\-]{9,12}" placeholder="เช่น 0812345678" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">IG หรือ LINE *</label>
@@ -1153,10 +1170,17 @@
             <input id="adm-mem-firstname" required type="text" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
           </div>
         </div>
-        <div class="grid grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">ประเภทสมาชิก</label>
+          <select id="adm-mem-role" onchange="app.toggleAdminMemberRoleFields()" class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+            <option value="student">🎓 นักเรียน</option>
+            <option value="teacher">👩‍🏫 คุณครู</option>
+          </select>
+        </div>
+        <div id="adm-mem-student-fields" class="grid grid-cols-2 gap-3">
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">ระดับชั้น *</label>
-            <select id="adm-mem-grade" required class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
+            <select id="adm-mem-grade" class="w-full px-3 py-2 rounded-xl border bg-white outline-none focus:ring-2 focus:ring-orange-400">
               <option value="ม.1">ม.1</option>
               <option value="ม.2">ม.2</option>
               <option value="ม.3">ม.3</option>
@@ -1167,13 +1191,17 @@
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">ห้อง *</label>
-            <input id="adm-mem-room" required type="number" min="1" max="20" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+            <input id="adm-mem-room" type="number" min="1" max="20" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
           </div>
+        </div>
+        <div id="adm-mem-teacher-fields" class="hidden">
+          <label class="block text-xs font-medium text-indigo-700 mb-1">ห้องพักครู *</label>
+          <input id="adm-mem-teacher-room" type="text" placeholder="เช่น ห้องพักครูหมวดวิทย์" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-indigo-400">
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="block text-xs font-medium text-slate-600 mb-1">เลขประจำตัวนักเรียน *</label>
-            <input id="adm-mem-student-id" required type="text" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
+            <label class="block text-xs font-medium text-slate-600 mb-1">เบอร์โทรศัพท์ *</label>
+            <input id="adm-mem-phone" required type="tel" class="w-full px-3 py-2 rounded-xl border outline-none focus:ring-2 focus:ring-orange-400">
           </div>
           <div>
             <label class="block text-xs font-medium text-slate-600 mb-1">IG หรือ LINE *</label>
@@ -1262,6 +1290,9 @@
               </div>
               <input id="admin-orders-search" type="text" placeholder="🔍 ค้นหาชื่อเล่น / ORD- / PRE- / ห้อง..." oninput="app.renderAdminOrders()"
                 class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-60 outline-none focus:ring-2 focus:ring-orange-400">
+                <button type="button" onclick="app.exportPreorderOrdersImage()" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shrink-0">
+                🖼️ พิมพ์ใบสรุปรับหิ้ว (รูปภาพ)
+              </button>
             </div>
             <div id="admin-orders-filters" class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
             <div id="admin-orders-dates" class="flex gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100"></div>
@@ -1402,10 +1433,18 @@
 
           <!-- ช่องค้นหาสต็อก & แถบเลือกแก้ไขหลายรายการพร้อมกัน (Bulk Edit) -->
           <div class="bg-white p-3.5 rounded-2xl border space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <input id="admin-stock-search" type="text" placeholder="🔍 ค้นหาชื่อสินค้า / หมวดหมู่ในสต็อก..." oninput="app.renderAdminStock?.()"
-                class="flex-1 min-w-[200px] px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-orange-400">
-              <button type="button" onclick="app.toggleSelectAllStock?.()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <input id="admin-stock-search" type="text" placeholder="🔍 ค้นหาชื่อสินค้า..." oninput="app.renderAdminStock?.()"
+                class="flex-1 min-w-[150px] px-3 py-2 rounded-xl border text-xs outline-none focus:ring-2 focus:ring-orange-400">
+              <select id="admin-stock-cat-filter" onchange="app.setAdminStockCatFilter(this.value)"
+                class="px-2.5 py-2 rounded-xl border bg-slate-50 text-xs font-medium outline-none focus:ring-2 focus:ring-orange-400">
+                <option value="all">📂 ทุกหมวดหมู่</option>
+              </select>
+              <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-xl shrink-0">
+                <button id="stock-view-list-btn" type="button" onclick="app.setAdminStockViewMode('list')" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold">☰ รายการ</button>
+                <button id="stock-view-grid-btn" type="button" onclick="app.setAdminStockViewMode('grid')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium">⊞ รูปภาพ</button>
+              </div>
+              <button type="button" onclick="app.toggleSelectAllStock?.()" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold shrink-0">
                 ☑️ เลือกทั้งหมดที่แสดง
               </button>
             </div>
@@ -1518,6 +1557,7 @@
             <input id="admin-members-search" type="text" placeholder="🔍 ค้นหาชื่อ / ห้อง / รหัส..." oninput="app.renderAdminMembers()"
               class="px-3 py-1.5 rounded-xl border text-xs w-full sm:w-56 outline-none focus:ring-2 focus:ring-orange-400">
           </div>
+          <div id="admin-members-filter-tabs" class="bg-white p-3 rounded-2xl border space-y-2"></div>
           <div id="admin-members-list" class="space-y-2"></div>
         </div>
 
@@ -1529,6 +1569,24 @@
               <label class="block text-xs font-bold text-amber-900">📢 แถบประกาศด่วนหน้าร้าน (เว้นว่างเพื่อซ่อนแถบ)</label>
               <input id="set-announcement-text" type="text" maxlength="160" placeholder="เช่น แจกโค้ด XMAS5 ลด 5 บาท เฉพาะวันนี้!"
                 class="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm outline-none focus:ring-2 focus:ring-amber-400">
+            </div>
+            <!-- ตั้งค่าป็อปอัปโฆษณากลางหน้าจอ -->
+            <div class="p-4 rounded-2xl bg-sky-50/70 border border-sky-200 space-y-3">
+              <label class="flex items-center gap-2 cursor-pointer">
+                <input id="set-ad-enabled" type="checkbox" class="w-4 h-4 accent-sky-600">
+                <span class="font-bold text-sky-900">📣 เปิดป็อปอัปโฆษณากลางหน้าจอ (เด้งทุกครั้งที่ลูกค้าเข้าเว็บ)</span>
+              </label>
+              <div class="flex items-center gap-3">
+                <div id="set-ad-preview" class="w-20 h-20 rounded-xl bg-white border border-sky-200 flex items-center justify-center overflow-hidden text-2xl shrink-0">🖼️</div>
+                <div class="space-y-1.5 text-xs">
+                  <p class="text-sky-800">อัปโหลดรูปโปรโมชัน/ประกาศ (กดปุ่มบันทึกการตั้งค่าด้านล่างเพื่อยืนยัน)</p>
+                  <div class="flex flex-wrap gap-2">
+                    <label for="set-ad-input" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-semibold cursor-pointer">เลือกรูปโฆษณา</label>
+                    <button id="set-ad-remove-btn" type="button" onclick="app.removeAdImage()" class="hidden px-2.5 py-1.5 rounded-lg bg-rose-50 text-rose-600 font-medium">ลบรูป</button>
+                  </div>
+                  <input id="set-ad-input" type="file" accept="image/*" class="hidden" onchange="app.handleAdImageSelect(event)">
+                </div>
+              </div>
             </div>
 
             <div class="p-4 rounded-2xl bg-rose-50/70 border border-rose-200 space-y-2">
@@ -1836,55 +1894,9 @@
     </div>
   </div>
 
-  <!-- Modal แอดมินอนุมัติรับหิ้ว & เลือกหลายวันที่สะดวก -->
-  <div id="admin-approve-preorder-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-4">
-      <div class="flex items-center justify-between border-b pb-2.5">
-        <div>
-          <h3 class="font-bold text-base text-indigo-900">⭐ อนุมัติรับหิ้ว & เลือกวันที่สะดวกส่ง</h3>
-          <p id="adm-pre-order-info" class="text-xs text-slate-500">-</p>
-        </div>
-        <button onclick="document.getElementById('admin-approve-preorder-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
-      </div>
-      <p class="text-xs text-slate-600">จิ้มเลือกได้หลายวัน เพื่อให้ลูกค้าไปเลือก 1 วันตอนชำระเงินครับ:</p>
-      <div id="adm-pre-dates-list" class="grid grid-cols-2 gap-2 max-h-60 overflow-y-auto"></div>
-      <button onclick="app.confirmAdminApprovePreorder()" class="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition">✅ ยืนยันอนุมัติ & ส่งให้ลูกค้า</button>
-    </div>
-  </div>
+  
 
-  <!-- Modal ลูกค้าเลือกวันรับของ & ชำระเงินรับหิ้ว -->
-  <div id="pay-preorder-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white w-full sm:max-w-md max-h-[90vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl p-5 space-y-4">
-      <div class="flex items-center justify-between border-b pb-2.5">
-        <div>
-          <h3 class="font-bold text-base text-slate-900">⭐ เลือกวันรับของ & ชำระเงินรับหิ้ว</h3>
-          <p id="pre-pay-order-code" class="text-xs text-slate-500">-</p>
-        </div>
-        <button onclick="document.getElementById('pay-preorder-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-xl px-1">✕</button>
-      </div>
-      <form onsubmit="app.submitPreorderPayment(event)" class="space-y-3 text-sm">
-        <div>
-          <p class="text-xs font-bold text-slate-700 mb-1.5">📅 เลือกวันที่สะดวก (ที่แอดมินเปิดให้):</p>
-          <div id="pre-pay-dates-box" class="grid grid-cols-2 gap-2"></div>
-        </div>
-        <div class="flex gap-2">
-          <input id="pre-pay-coupon-input" type="text" placeholder="กรอกโค้ดส่วนลด (ถ้ามี)" class="flex-1 px-3 py-2 rounded-xl border text-xs uppercase">
-          <button type="button" onclick="app.applyPreorderCoupon()" class="px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold">ใช้โค้ด</button>
-        </div>
-        <div class="bg-orange-50 border border-orange-200 rounded-2xl p-3 flex justify-between items-center">
-          <span class="text-xs font-semibold">ยอดชำระสุทธิ</span>
-          <span id="pre-pay-total" class="text-lg font-bold text-orange-600">฿0</span>
-        </div>
-        <div id="pre-pay-qr" class="flex justify-center bg-white p-2 rounded-xl border"></div>
-        <div>
-          <label class="block text-xs font-medium text-slate-600 mb-1">แนบสลิปโอนเงิน *</label>
-          <input type="file" accept="image/*" onchange="app.handlePreorderSlipSelect(event)" class="w-full text-xs">
-          <img id="pre-pay-slip-preview" class="hidden mt-2 max-h-40 mx-auto rounded-xl border">
-        </div>
-        <button type="submit" class="w-full py-2.5 rounded-xl bg-orange-500 hover:bg-orange-600 text-white font-semibold">ยืนยันชำระเงิน</button>
-      </form>
-    </div>
-  </div>
+  
 
   <!-- Modal แอดมินแก้ไขสต็อกหลายรายการพร้อมกัน (Bulk Edit) -->
   <div id="admin-bulk-edit-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
@@ -1945,6 +1957,100 @@
     </div>
   </div>
 
+  <!-- Modal ชำระเงินรับหิ้วทันที (เลือกวัน + โค้ดส่วนลด + PromptPay) -->
+  <div id="preorder-checkout-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white w-full sm:max-w-lg max-h-[92vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <h2 class="font-bold text-lg text-indigo-900">⭐ สรุปรายการรับหิ้ว & ชำระเงิน</h2>
+        <button onclick="app.closePreorderCheckout()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+
+      <div class="bg-indigo-50/60 border border-indigo-200 rounded-2xl p-3.5 text-xs space-y-1">
+        <p class="font-semibold text-indigo-900">👤 ข้อมูลผู้สั่ง</p>
+        <p id="pre-checkout-member-info" class="text-slate-700"></p>
+        <p class="text-indigo-700 font-medium pt-1 border-t border-indigo-200/70">📍 จุดรับของ: <span id="pre-checkout-pickup-text">ห้อง ม.5/1</span></p>
+      </div>
+
+      <div id="pre-checkout-items" class="space-y-1.5 text-sm"></div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-slate-800">📅 เลือกวันที่ต้องการรับของ *</span>
+          <span id="pre-checkout-date-label" class="text-xs font-bold text-indigo-600">-</span>
+        </div>
+        <div id="pre-checkout-calendar-box" class="bg-white rounded-xl border p-2.5"></div>
+      </div>
+
+      <div class="bg-slate-50 border border-slate-200 rounded-2xl p-3 space-y-2">
+        <label class="block text-xs font-semibold text-slate-700">🎟️ โค้ดส่วนลด (ถ้ามี)</label>
+        <div class="flex gap-2">
+          <input id="pre-coupon-input" type="text" placeholder="กรอกรหัสโค้ด" class="flex-1 px-3 py-2 rounded-xl border bg-white text-sm uppercase outline-none focus:ring-2 focus:ring-indigo-400">
+          <button id="pre-coupon-apply-btn" type="button" onclick="app.applyPreorderCoupon()" class="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold shrink-0">ใช้โค้ด</button>
+          <button id="pre-coupon-clear-btn" type="button" onclick="app.clearPreorderCoupon()" class="hidden px-3 py-2 rounded-xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-medium shrink-0">ยกเลิก</button>
+        </div>
+        <p id="pre-coupon-status" class="hidden text-xs"></p>
+      </div>
+
+      <div class="bg-indigo-50 p-3.5 rounded-2xl border border-indigo-100 space-y-1.5">
+        <div id="pre-checkout-subtotal-row" class="hidden flex justify-between text-xs text-slate-600">
+          <span>ยอดสินค้า</span>
+          <span id="pre-checkout-subtotal">฿0</span>
+        </div>
+        <div id="pre-checkout-discount-row" class="hidden flex justify-between text-xs text-emerald-700 font-medium">
+          <span>ส่วนลดโค้ด</span>
+          <span id="pre-checkout-discount">-฿0</span>
+        </div>
+        <div class="flex justify-between items-center pt-0.5">
+          <span class="font-semibold text-slate-800">ยอดชำระสุทธิ</span>
+          <span id="pre-checkout-total" class="font-bold text-xl text-indigo-600">฿0</span>
+        </div>
+      </div>
+
+      <form id="pre-checkout-form" onsubmit="app.submitPreorderOrder(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-medium text-slate-600 mb-1">หมายเหตุเพิ่มเติม (ถ้ามี)</label>
+          <input id="pre-cust-note" type="text" placeholder="เช่น หวานน้อย / แยกน้ำแข็ง" class="w-full px-3 py-2 rounded-xl border text-sm outline-none focus:ring-2 focus:ring-indigo-400">
+        </div>
+        <div id="pre-promptpay-box" class="bg-slate-50 border rounded-2xl p-4 text-center space-y-2">
+          <p class="text-xs font-semibold text-blue-800 bg-blue-100 inline-block px-3 py-1 rounded-full">สแกนจ่ายผ่าน PromptPay (ล็อกยอดสุทธิอัตโนมัติ)</p>
+          <div id="pre-promptpay-qr" class="flex justify-center my-2 bg-white p-3 rounded-xl inline-block border"></div>
+          <p id="pre-promptpay-info" class="text-xs text-slate-600"></p>
+        </div>
+        <div id="pre-slip-box">
+          <label class="block text-xs font-medium text-slate-600 mb-1">แนบรูปสลิปโอนเงิน *</label>
+          <input id="pre-slip-input" type="file" accept="image/*" required onchange="app.handlePreorderSlipSelect(event)"
+            class="w-full text-xs text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700">
+          <img id="pre-slip-preview" class="hidden mt-2 max-h-44 mx-auto rounded-xl border object-contain" />
+        </div>
+        <button id="pre-submit-order-btn" type="submit" class="w-full py-3 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold transition">ยืนยันการสั่งซื้อ</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal ถังขยะประวัติออเดอร์ลูกค้า (รีเซ็ตทุก 30 วัน) -->
+  <div id="customer-trash-modal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4" onclick="if(event.target===this) app.closeCustomerTrashModal()">
+    <div class="bg-white w-full sm:max-w-md max-h-[85vh] rounded-t-3xl sm:rounded-3xl overflow-y-auto p-5 space-y-4">
+      <div class="flex items-center justify-between border-b pb-3">
+        <div>
+          <h2 class="font-bold text-base text-slate-900">🗑️ ถังขยะประวัติออเดอร์</h2>
+          <p class="text-xs text-slate-500">รายการที่ลบจะถูกเก็บไว้ 30 วันแล้วรีเซ็ตออกอัตโนมัติ</p>
+        </div>
+        <button onclick="app.closeCustomerTrashModal()" class="text-slate-400 hover:text-slate-700 text-xl px-2">✕</button>
+      </div>
+      <div id="customer-trash-list" class="space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- Modal ป็อปอัปโฆษณากลางหน้าจอ -->
+  <div id="popup-ad-modal" class="hidden fixed inset-0 z-[70] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4" onclick="if(event.target===this) app.closePopupAd()">
+    <div class="relative w-full max-w-sm bg-white rounded-3xl overflow-hidden shadow-2xl border border-white/20">
+      <button type="button" onclick="app.closePopupAd()" aria-label="ปิดโฆษณา"
+        class="absolute top-2.5 right-2.5 z-10 w-8 h-8 rounded-full bg-black/65 hover:bg-black/85 text-white flex items-center justify-center text-sm font-bold shadow transition">
+        ✕
+      </button>
+      <img id="popup-ad-img" src="" alt="ประกาศโฆษณา" class="w-full max-h-[75vh] object-contain bg-slate-50 block" />
+    </div>
+  </div>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

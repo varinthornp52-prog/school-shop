@@ -7,7 +7,7 @@ import {
   collection, doc, addDoc, setDoc, updateDoc, deleteDoc, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, ADMIN_UID } from "./config.js";
-import { escapeHtml, sendDiscordNotification } from "./utils.js";
+import { escapeHtml, compressImage, sendDiscordNotification } from "./utils.js";
 import {
   state,
   reqStatusMap,
@@ -30,6 +30,11 @@ import { applyShopTheme } from "./themes.js";
 import { isFlashSaleActive } from "./growth.js";
 
 state.selectedStockIds = state.selectedStockIds || new Set();
+state.adminStockViewMode = state.adminStockViewMode || 'list';
+state.adminStockCatFilter = state.adminStockCatFilter || 'all';
+state.adminMemberRoleFilter = state.adminMemberRoleFilter || 'all';
+state.adminMemberGradeFilter = state.adminMemberGradeFilter || 'all';
+state.adImageDraft = undefined;
 
 function toDatetimeLocalValue(ms) {
   if (!ms || Number(ms) <= 0) return '';
@@ -37,6 +42,24 @@ function toDatetimeLocalValue(ms) {
   if (Number.isNaN(d.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export function applyAdSettingsToUI() {
+  const cfg = state.adConfig || { enabled: false, imageData: '' };
+  const chk = document.getElementById('set-ad-enabled');
+  if (chk) chk.checked = !!cfg.enabled;
+  const prev = document.getElementById('set-ad-preview');
+  const remBtn = document.getElementById('set-ad-remove-btn');
+  const imgSrc = state.adImageDraft !== undefined ? state.adImageDraft : cfg.imageData;
+  if (prev) {
+    if (imgSrc && imgSrc.startsWith('data:image/')) {
+      prev.innerHTML = `<img src="${imgSrc}" class="w-full h-full object-contain bg-white" alt="">`;
+      remBtn?.classList.remove('hidden');
+    } else {
+      prev.innerHTML = '🖼️';
+      remBtn?.classList.add('hidden');
+    }
+  }
 }
 
 export function populateFreeGiftProductSelect() {
@@ -202,6 +225,19 @@ export function renderAdminCategories() {
     if (currentVal && !optionCats.includes(currentVal)) optionCats.push(currentVal);
     selectEl.innerHTML = optionCats.map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     if (currentVal && optionCats.includes(currentVal)) selectEl.value = currentVal;
+  }
+
+  // อัปเดตตัวกรองหมวดหมู่ในหน้าสต็อก
+  const stockCatFilterEl = document.getElementById('admin-stock-cat-filter');
+  if (stockCatFilterEl) {
+    const cur = state.adminStockCatFilter || 'all';
+    const allCats = [...new Set([...cats, ...state.products.map(p => p.category).filter(Boolean)])];
+    stockCatFilterEl.innerHTML = `<option value="all">📂 ทุกหมวดหมู่ (${state.products.length})</option>` +
+      allCats.map(c => {
+        const cnt = state.products.filter(p => p.category === c).length;
+        return `<option value="${escapeHtml(c)}">${escapeHtml(c)} (${cnt})</option>`;
+      }).join('');
+    stockCatFilterEl.value = allCats.includes(cur) ? cur : 'all';
   }
 }
 
@@ -550,8 +586,33 @@ export function renderAdminCoupons() {
   }).join('');
 }
 
+function getFilteredAdminStockProducts() {
+  const kw = (document.getElementById('admin-stock-search')?.value || '').trim().toLowerCase();
+  const catFilter = state.adminStockCatFilter || 'all';
+  return state.products.filter(p => {
+    if (catFilter !== 'all' && p.category !== catFilter) return false;
+    if (!kw) return true;
+    return (p.name || '').toLowerCase().includes(kw) ||
+      (p.category || '').toLowerCase().includes(kw) ||
+      (p.macroCategory || '').toLowerCase().includes(kw);
+  });
+}
+
 export function renderAdminStock() {
   populateFreeGiftProductSelect();
+
+  // อัปเดตสถานะปุ่มสลับมุมมอง รายการ / ตารางรูปภาพ
+  const isGrid = state.adminStockViewMode === 'grid';
+  const listBtn = document.getElementById('stock-view-list-btn');
+  const gridBtn = document.getElementById('stock-view-grid-btn');
+  if (listBtn && gridBtn) {
+    listBtn.className = !isGrid
+      ? 'px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold'
+      : 'px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium';
+    gridBtn.className = isGrid
+      ? 'px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold'
+      : 'px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-medium';
+  }
 
   const lowBox = document.getElementById('admin-low-stock-box');
   if (lowBox) {
@@ -598,23 +659,49 @@ export function renderAdminStock() {
   const box = document.getElementById('admin-stock-list');
   if (!box) return;
   if (!state.products.length) {
+    box.className = 'space-y-2';
     box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ยังไม่มีสินค้า กดปุ่ม "✨ ลงสินค้าตัวอย่าง" ด้านบนเพื่อเริ่มต้นได้เลยครับ</div>';
     return;
   }
 
-  const kw = (document.getElementById('admin-stock-search')?.value || '').trim().toLowerCase();
-  const visibleProducts = state.products.filter(p =>
-    !kw ||
-    (p.name || '').toLowerCase().includes(kw) ||
-    (p.category || '').toLowerCase().includes(kw) ||
-    (p.macroCategory || '').toLowerCase().includes(kw)
-  );
-
+  const visibleProducts = getFilteredAdminStockProducts();
   if (!visibleProducts.length) {
-    box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ไม่พบสินค้าที่ค้นหาครับ</div>';
+    box.className = 'space-y-2';
+    box.innerHTML = '<div class="bg-white rounded-2xl border p-6 text-center text-sm text-slate-400">ไม่พบสินค้าที่ตรงกับตัวกรองครับ</div>';
     return;
   }
 
+  // มุมมองสี่เหลี่ยมรูปภาพ + ชื่อสั้นๆ (หาง่าย & ติ๊กเลือกแก้ไขหลายอันง่ายมาก)
+  if (isGrid) {
+    box.className = 'grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2';
+    box.innerHTML = visibleProducts.map(p => {
+      const isChecked = state.selectedStockIds.has(p.id);
+      return `
+        <div onclick="app.toggleStockSelect('${p.id}')"
+          class="relative cursor-pointer rounded-2xl border p-2 flex flex-col justify-between gap-1.5 transition select-none ${isChecked ? 'ring-2 ring-indigo-600 border-indigo-400 bg-indigo-50/40' : 'bg-white border-slate-200 hover:border-slate-300'}">
+          <input type="checkbox" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation(); app.toggleStockSelect('${p.id}')"
+            class="absolute top-2 left-2 z-10 w-4 h-4 accent-indigo-600 cursor-pointer">
+          <button type="button" onclick="event.stopPropagation(); app.editProduct('${p.id}')"
+            class="absolute top-1.5 right-1.5 z-10 px-1.5 py-0.5 rounded-lg bg-white/90 hover:bg-blue-50 text-blue-700 border border-slate-200 text-[10px] font-semibold shadow-sm">
+            แก้
+          </button>
+          <div>
+            <div class="aspect-square rounded-xl bg-orange-50/60 border border-slate-100 flex items-center justify-center overflow-hidden text-3xl">
+              ${renderProductThumb(p)}
+            </div>
+            <p class="font-semibold text-[11px] text-slate-900 mt-1.5 line-clamp-2 leading-tight">${escapeHtml(p.name)}</p>
+          </div>
+          <div class="flex items-center justify-between text-[10px] pt-0.5">
+            <span class="font-bold text-orange-600">฿${p.price}</span>
+            <span class="font-semibold ${p.stock <= 3 ? 'text-rose-600' : 'text-emerald-600'}">เหลือ ${p.stock}</span>
+          </div>
+        </div>`;
+    }).join('');
+    return;
+  }
+
+  // มุมมองรายการละเอียด (แบบเดิม)
+  box.className = 'space-y-2';
   box.innerHTML = visibleProducts.map(p => {
     const cost = state.productCosts[p.id];
     const hasCost = cost !== undefined && cost !== '';
@@ -677,6 +764,16 @@ export const adminManageActions = {
     renderAdminStock();
   },
 
+  setAdminStockViewMode(mode) {
+    state.adminStockViewMode = mode === 'grid' ? 'grid' : 'list';
+    renderAdminStock();
+  },
+
+  setAdminStockCatFilter(cat) {
+    state.adminStockCatFilter = cat || 'all';
+    renderAdminStock();
+  },
+
   toggleStockSelect(id) {
     if (state.selectedStockIds.has(id)) state.selectedStockIds.delete(id);
     else state.selectedStockIds.add(id);
@@ -684,10 +781,7 @@ export const adminManageActions = {
   },
 
   toggleSelectAllStock() {
-    const kw = (document.getElementById('admin-stock-search')?.value || '').trim().toLowerCase();
-    const visible = state.products.filter(p =>
-      !kw || (p.name || '').toLowerCase().includes(kw) || (p.category || '').toLowerCase().includes(kw) || (p.macroCategory || '').toLowerCase().includes(kw)
-    );
+    const visible = getFilteredAdminStockProducts();
     const allSelected = visible.length > 0 && visible.every(p => state.selectedStockIds.has(p.id));
     visible.forEach(p => {
       if (allSelected) state.selectedStockIds.delete(p.id);
@@ -769,12 +863,31 @@ export const adminManageActions = {
     }
   },
 
+  // --- จัดการรูปโฆษณาป็อปอัป ---
+  async handleAdImageSelect(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      state.adImageDraft = await compressImage(file);
+      applyAdSettingsToUI();
+    } catch {
+      alert('อ่านไฟล์รูปโฆษณาไม่สำเร็จ กรุณาลองใหม่ครับ');
+    }
+  },
+
+  removeAdImage() {
+    state.adImageDraft = '';
+    applyAdSettingsToUI();
+  },
+
   openAdmin() {
     if (state.isAdmin) {
       document.getElementById('storefront-view').classList.add('hidden');
       document.getElementById('cart-bar').classList.add('hidden');
       document.getElementById('preorder-cart-bar')?.classList.add('hidden');
       document.getElementById('bottom-nav-bar')?.classList.add('hidden');
+      document.getElementById('popup-ad-modal')?.classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
       renderAllCalendars();
     } else {
@@ -810,6 +923,7 @@ export const adminManageActions = {
       document.getElementById('cart-bar').classList.add('hidden');
       document.getElementById('preorder-cart-bar')?.classList.add('hidden');
       document.getElementById('bottom-nav-bar')?.classList.add('hidden');
+      document.getElementById('popup-ad-modal')?.classList.add('hidden');
       document.getElementById('admin-view').classList.remove('hidden');
       renderAllCalendars();
     } catch {
@@ -863,46 +977,113 @@ export const adminManageActions = {
     if (confirm('ลบรายการรีเควสต์นี้ถาวร?')) await deleteDoc(doc(db, 'requests', reqId));
   },
 
+  // --- จัดการสมาชิก (แยก ครู / นักเรียน + แท็บ ม.1–ม.6) ---
+  setAdminMemberRoleFilter(role) {
+    state.adminMemberRoleFilter = role;
+    if (role === 'teacher') state.adminMemberGradeFilter = 'all';
+    this.renderAdminMembers();
+  },
+
+  setAdminMemberGradeFilter(grade) {
+    state.adminMemberGradeFilter = grade;
+    if (grade !== 'all') state.adminMemberRoleFilter = 'student';
+    this.renderAdminMembers();
+  },
+
   renderAdminMembers() {
     const countEl = document.getElementById('admin-members-count');
     const listEl = document.getElementById('admin-members-list');
+    const filterTabsEl = document.getElementById('admin-members-filter-tabs');
     if (!listEl) return;
 
+    const teachers = state.members.filter(m => m.role === 'teacher');
+    const students = state.members.filter(m => m.role !== 'teacher');
+
+    if (filterTabsEl) {
+      const roleBtns = [
+        ['all', `ทั้งหมด (${state.members.length})`],
+        ['student', `🎓 นักเรียน (${students.length})`],
+        ['teacher', `👩‍🏫 ครู (${teachers.length})`]
+      ].map(([k, lbl]) => `
+        <button type="button" onclick="app.setAdminMemberRoleFilter('${k}')"
+          class="px-3 py-1.5 rounded-full text-xs font-semibold shrink-0 transition ${state.adminMemberRoleFilter === k ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}">
+          ${lbl}
+        </button>`).join('');
+
+      const grades = ['all', 'ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'];
+      const gradeBtns = state.adminMemberRoleFilter === 'teacher' ? '' : `
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pt-2 border-t border-slate-100">
+          ${grades.map(g => {
+            const cnt = g === 'all' ? students.length : students.filter(m => m.grade === g).length;
+            const active = state.adminMemberGradeFilter === g;
+            return `
+              <button type="button" onclick="app.setAdminMemberGradeFilter('${g}')"
+                class="px-3 py-1 rounded-full text-[11px] font-medium shrink-0 transition ${active ? 'bg-orange-500 text-white' : 'bg-orange-50 text-orange-800 hover:bg-orange-100'}">
+                ${g === 'all' ? 'ทุกระดับชั้น' : g} (${cnt})
+              </button>`;
+          }).join('')}
+        </div>`;
+
+      filterTabsEl.innerHTML = `<div class="flex gap-1.5 overflow-x-auto no-scrollbar">${roleBtns}</div>${gradeBtns}`;
+    }
+
     const kw = (document.getElementById('admin-members-search')?.value || '').trim().toLowerCase();
-    const list = state.members.filter(m =>
-      !kw ||
-      (m.nickname || '').toLowerCase().includes(kw) ||
-      (m.firstName || '').toLowerCase().includes(kw) ||
-      (m.classRoom || '').toLowerCase().includes(kw) ||
-      (m.studentId || '').toLowerCase().includes(kw) ||
-      (m.email || '').toLowerCase().includes(kw)
-    );
-    countEl.textContent = `ทั้งหมด ${state.members.length} คน`;
+    const list = state.members.filter(m => {
+      const isTeacher = m.role === 'teacher';
+      if (state.adminMemberRoleFilter === 'teacher' && !isTeacher) return false;
+      if (state.adminMemberRoleFilter === 'student' && isTeacher) return false;
+      if (state.adminMemberGradeFilter !== 'all' && m.grade !== state.adminMemberGradeFilter) return false;
+      if (!kw) return true;
+      return (m.nickname || '').toLowerCase().includes(kw) ||
+        (m.firstName || '').toLowerCase().includes(kw) ||
+        (m.classRoom || '').toLowerCase().includes(kw) ||
+        (m.phone || '').toLowerCase().includes(kw) ||
+        (m.email || '').toLowerCase().includes(kw);
+    });
+
+    if (countEl) countEl.textContent = `แสดง ${list.length} จากทั้งหมด ${state.members.length} คน (นักเรียน ${students.length} · ครู ${teachers.length})`;
 
     if (!list.length) {
-      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ยังไม่มีรายชื่อสมาชิกครับ</div>';
+      listEl.innerHTML = '<div class="bg-white rounded-2xl border p-8 text-center text-sm text-slate-400">ไม่พบรายชื่อสมาชิกในกลุ่มนี้ครับ</div>';
       return;
     }
-    listEl.innerHTML = list.map(m => `
-      <div class="bg-white rounded-2xl border p-3.5 flex items-center justify-between gap-2.5">
-        <div class="flex items-center gap-3 min-w-0">
-          <div class="w-10 h-10 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden shrink-0 text-lg border border-orange-200">
-            ${renderAvatarContent(m.photoData, '👤')}
+    listEl.innerHTML = list.map(m => {
+      const isTeacher = m.role === 'teacher';
+      const roleTag = isTeacher
+        ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700 ml-1">👩‍🏫 ครู · ${escapeHtml(m.classRoom || '-')}</span>`
+        : `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 ml-1">🎓 ${escapeHtml(m.classRoom || '-')}</span>`;
+      return `
+        <div class="bg-white rounded-2xl border p-3.5 flex items-center justify-between gap-2.5">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-full bg-orange-100 text-orange-600 flex items-center justify-center overflow-hidden shrink-0 text-lg border border-orange-200">
+              ${renderAvatarContent(m.photoData, '👤')}
+            </div>
+            <div class="min-w-0">
+              <p class="font-semibold text-sm text-slate-900 truncate">
+                ${escapeHtml(m.nickname)} (${escapeHtml(m.firstName)})
+                ${roleTag}
+                <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 ml-1">★ ${Number(m.stamps || 0)}</span>
+              </p>
+              <p class="text-xs text-slate-500 mt-0.5 truncate">📞 ${escapeHtml(m.phone || 'ยังไม่ระบุเบอร์')} · ${escapeHtml(m.contact || '-')} · ${escapeHtml(m.email || '-')}</p>
+            </div>
           </div>
-          <div class="min-w-0">
-            <p class="font-semibold text-sm text-slate-900 truncate">
-              ${escapeHtml(m.nickname)} (${escapeHtml(m.firstName)})
-              <span class="text-xs font-medium px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 ml-1">${escapeHtml(m.classRoom)}</span>
-              <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 ml-1">★ ${Number(m.stamps || 0)}</span>
-            </p>
-            <p class="text-xs text-slate-500 mt-0.5 truncate">รหัส ${escapeHtml(m.studentId)} · ${escapeHtml(m.contact)} · ${escapeHtml(m.email)}</p>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="app.openAdminMemberModal('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium">👁️ ดู/แก้</button>
+            <button onclick="app.deleteMember('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100">ลบ</button>
           </div>
-        </div>
-        <div class="flex items-center gap-1.5 shrink-0">
-          <button onclick="app.openAdminMemberModal('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 font-medium">👁️ ดู/แก้</button>
-          <button onclick="app.deleteMember('${m.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100">ลบ</button>
-        </div>
-      </div>`).join('');
+        </div>`;
+    }).join('');
+  },
+
+  toggleAdminMemberRoleFields() {
+    const role = document.getElementById('adm-mem-role')?.value || 'student';
+    const isTeacher = role === 'teacher';
+    document.getElementById('adm-mem-student-fields')?.classList.toggle('hidden', isTeacher);
+    document.getElementById('adm-mem-teacher-fields')?.classList.toggle('hidden', !isTeacher);
+    const roomEl = document.getElementById('adm-mem-room');
+    const tRoomEl = document.getElementById('adm-mem-teacher-room');
+    if (roomEl) roomEl.required = !isTeacher;
+    if (tRoomEl) tRoomEl.required = isTeacher;
   },
 
   openAdminMemberModal(uid) {
@@ -919,14 +1100,22 @@ export const adminManageActions = {
     document.getElementById('adm-mem-stats').textContent = `สั่งซื้อสำเร็จแล้ว ${memberOrders.length} บิล · ยอดรวม ฿${totalSpent.toLocaleString()}`;
     document.getElementById('adm-mem-remove-photo-btn').classList.toggle('hidden', !(m.photoData && m.photoData.startsWith('data:image/')));
 
+    if (document.getElementById('adm-mem-role')) {
+      document.getElementById('adm-mem-role').value = m.role === 'teacher' ? 'teacher' : 'student';
+    }
     document.getElementById('adm-mem-nickname').value = m.nickname || '';
     document.getElementById('adm-mem-firstname').value = m.firstName || '';
-    document.getElementById('adm-mem-grade').value = m.grade || 'ม.5';
+    document.getElementById('adm-mem-grade').value = m.grade && m.grade !== 'ครู' ? m.grade : 'ม.5';
     document.getElementById('adm-mem-room').value = m.room || '';
-    document.getElementById('adm-mem-student-id').value = m.studentId || '';
+    if (document.getElementById('adm-mem-teacher-room')) {
+      document.getElementById('adm-mem-teacher-room').value = m.teacherRoom || (m.role === 'teacher' ? m.classRoom : '') || '';
+    }
+    const phoneEl = document.getElementById('adm-mem-phone') || document.getElementById('adm-mem-student-id');
+    if (phoneEl) phoneEl.value = m.phone || '';
     document.getElementById('adm-mem-contact').value = m.contact || '';
     document.getElementById('adm-mem-stamps').value = Number(m.stamps || 0);
 
+    this.toggleAdminMemberRoleFields();
     document.getElementById('admin-member-modal').classList.remove('hidden');
   },
 
@@ -938,17 +1127,27 @@ export const adminManageActions = {
     e.preventDefault();
     const uid = document.getElementById('adm-mem-uid').value;
     if (!uid) return;
-    const grade = document.getElementById('adm-mem-grade').value;
-    const room = document.getElementById('adm-mem-room').value.trim();
+    const isTeacher = (document.getElementById('adm-mem-role')?.value || 'student') === 'teacher';
+    const grade = isTeacher ? 'ครู' : document.getElementById('adm-mem-grade').value;
+    const room = isTeacher ? '' : document.getElementById('adm-mem-room').value.trim();
+    const teacherRoomRaw = isTeacher ? (document.getElementById('adm-mem-teacher-room')?.value || '').trim() : '';
+    const classRoom = isTeacher
+      ? (teacherRoomRaw.startsWith('ห้องพักครู') ? teacherRoomRaw : `ห้องพักครู${teacherRoomRaw}`)
+      : `${grade}/${room}`;
+    const phoneEl = document.getElementById('adm-mem-phone') || document.getElementById('adm-mem-student-id');
     const stamps = Math.max(0, Number(document.getElementById('adm-mem-stamps').value || 0));
+
     try {
       await updateDoc(doc(db, 'users', uid), {
+        role: isTeacher ? 'teacher' : 'student',
         nickname: document.getElementById('adm-mem-nickname').value.trim(),
         firstName: document.getElementById('adm-mem-firstname').value.trim(),
         grade,
         room,
-        classRoom: `${grade}/${room}`,
-        studentId: document.getElementById('adm-mem-student-id').value.trim(),
+        teacherRoom: teacherRoomRaw,
+        classRoom,
+        phone: (phoneEl?.value || '').trim(),
+        studentId: '',
         contact: document.getElementById('adm-mem-contact').value.trim(),
         stamps,
         updatedAt: serverTimestamp()
@@ -1354,7 +1553,7 @@ export const adminManageActions = {
         orderCode: 'TEST-001',
         customerName: 'ทดสอบระบบ',
         firstName: 'แอดมิน',
-        studentId: '00000',
+        studentId: '0800000000',
         room: 'ม.5/1',
         contact: 'ทดสอบแจ้งเตือน',
         pickup: state.settings.pickupLocation || 'ห้อง ม.5/1',
@@ -1413,6 +1612,15 @@ export const adminManageActions = {
       await setDoc(doc(db, 'settings', 'integrations'), {
         discordWebhookUrl: document.getElementById('set-discord-webhook').value.trim()
       }, { merge: true });
+
+      // บันทึกตั้งค่าป็อปอัปโฆษณา
+      const adPayload = {
+        enabled: !!document.getElementById('set-ad-enabled')?.checked,
+        updatedAt: serverTimestamp()
+      };
+      if (state.adImageDraft !== undefined) adPayload.imageData = state.adImageDraft;
+      await setDoc(doc(db, 'settings', 'ad'), adPayload, { merge: true });
+      state.adImageDraft = undefined;
 
       alert('บันทึกการตั้งค่าทั้งหมดเรียบร้อยครับ!');
     } catch (err) {

@@ -23,15 +23,18 @@ import {
   state,
   statusMap,
   refundStatusMap,
+  RETENTION_MS,
   renderAvatarContent,
   renderAllCalendars
 } from "./state.js";
 import { openImageCropper } from "./cropper.js";
 import { getMyReferralCode } from "./growth.js";
 
-// เวลาเริ่มนับ 24 ชม. สำหรับสมาชิกเก่าที่ยังไม่มีเวลาสมัคร (8 ธ.ค. 2026 20:00 น. เวลาไทย)
 const REFERRAL_UPDATE_MS = new Date('2026-12-08T20:00:00+07:00').getTime();
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+state.profileRoleDraft = 'student';
+state.showCompletedOrders = false;
 
 function getReferralDeadlineMs(profile) {
   const createdMs = profile?.createdAt?.toMillis?.() || 0;
@@ -63,11 +66,13 @@ export function renderProfileView() {
   const p = state.userProfile;
   if (!p) return;
 
+  const isTeacher = p.role === 'teacher';
   document.getElementById('prof-view-avatar').innerHTML = renderAvatarContent(p.photoData, '👤');
   document.getElementById('prof-view-nickname').textContent = p.nickname || '-';
-  document.getElementById('prof-view-classroom').textContent = p.classRoom || '-';
+  document.getElementById('prof-view-classroom').textContent = `${isTeacher ? '👩‍🏫 ครู · ' : '🎓 นักเรียน · '}${p.classRoom || '-'}`;
   document.getElementById('prof-view-firstname').textContent = p.firstName || '-';
-  document.getElementById('prof-view-student-id').textContent = p.studentId || '-';
+  const phoneEl = document.getElementById('prof-view-phone') || document.getElementById('prof-view-student-id');
+  if (phoneEl) phoneEl.textContent = p.phone || 'ยังไม่ระบุเบอร์โทร (กดแก้ไขเพื่อเพิ่ม)';
   document.getElementById('prof-view-contact').textContent = p.contact || '-';
   document.getElementById('prof-view-email').textContent = p.email || state.user?.email || '-';
 
@@ -108,12 +113,91 @@ export function renderProfileView() {
   }
 }
 
+function buildCustomerOrderCardHTML(o, isLargeActive = false) {
+  const st = statusMap[o.status] || statusMap.pending;
+  const rf = o.refundStatus && o.refundStatus !== 'none' ? refundStatusMap[o.refundStatus] : null;
+  const canCancel = o.status === 'pending' || o.status === 'confirmed';
+  const canDeleteHistory = o.status === 'delivered' || o.status === 'cancelled';
+
+  return `
+    <div class="border rounded-2xl ${isLargeActive ? 'p-4 border-orange-300 shadow-sm bg-white' : 'p-3.5 bg-white'} space-y-2.5">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="font-bold ${isLargeActive ? 'text-base' : 'text-sm'} text-slate-900">${escapeHtml(o.orderCode)}</span>
+            ${o.isPreorder ? '<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">⭐ รับหิ้ว</span>' : ''}
+            <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${st.cls}">${st.label}</span>
+            ${rf ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${rf.cls}">${rf.label}</span>` : ''}
+          </div>
+          <p class="text-xs text-slate-500 mt-0.5">
+            📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : '-'}</strong> · ยอดสุทธิ <strong class="text-orange-600 ${isLargeActive ? 'text-sm' : ''}">฿${Number(o.total || 0).toLocaleString()}</strong>
+          </p>
+        </div>
+        ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0">ดูสลิป</button>` : ''}
+      </div>
+
+      <div class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 space-y-0.5">
+        ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${Number(it.price || 0) * Number(it.qty || 0)}</span></div>`).join('')}
+      </div>
+
+      ${o.needsReschedule && o.status !== 'cancelled' && o.status !== 'delivered' ? `
+        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
+          <span class="text-rose-700 font-medium">⚠️ วันรับของเดิมงดส่ง กรุณาเลือกวันใหม่</span>
+          <button onclick="app.openRescheduleModal('${o.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold shrink-0">เลือกวันใหม่</button>
+        </div>` : ''}
+
+      ${o.refundStatus === 'need_info' ? `
+        <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 flex items-center justify-between gap-2 text-xs">
+          <span class="text-rose-800 font-medium">💸 แอดมินยกเลิกบิลและรอเลขบัญชีคืนเงิน</span>
+          <button onclick="app.openCustomerRefundInfoModal('${o.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold shrink-0">ส่งเลขบัญชี</button>
+        </div>` : ''}
+
+      ${o.refundSlipData ? `
+        <button onclick="app.viewRefundSlip('${o.id}')" class="w-full py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold">
+          ✅ ดูสลิปโอนเงินคืนจากแอดมิน
+        </button>` : ''}
+
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+        ${o.status !== 'cancelled'
+          ? `<button type="button" onclick="app.openPickupPassModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-semibold">
+              🎫 บัตรรับของ
+            </button>`
+          : '<span></span>'}
+        <div class="flex items-center gap-1.5">
+          ${canCancel
+            ? `<button type="button" onclick="app.openCustomerCancelModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-medium">
+                ❌ ยกเลิก / ขอคืนเงิน
+              </button>`
+            : ''}
+          ${canDeleteHistory
+            ? `<button type="button" onclick="app.moveMyOrderToTrash('${o.id}')" class="text-xs px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-medium">
+                🗑️ ลบประวัติ
+              </button>`
+            : ''}
+        </div>
+      </div>
+    </div>`;
+}
+
 export function renderMyOrders() {
   const listEl = document.getElementById('my-orders-list');
   const rescheduleBanner = document.getElementById('reschedule-alert-banner');
   const refundBanner = document.getElementById('refund-info-alert-banner');
 
-  const orders = state.myOrders || [];
+  const allVisible = (state.myOrders || []).filter(o => !o.customerHidden);
+
+  // ล้างถังขยะลูกค้าที่เกิน 30 วันอัตโนมัติ
+  const now = Date.now();
+  allVisible.forEach(o => {
+    if (o.customerTrashed) {
+      const tMs = o.customerTrashedAt?.toMillis?.() || o.createdAt?.toMillis?.();
+      if (tMs && (now - tMs >= RETENTION_MS)) {
+        updateDoc(doc(db, 'orders', o.id), { customerHidden: true }).catch(() => {});
+      }
+    }
+  });
+
+  const orders = allVisible.filter(o => !o.customerTrashed);
   const needReschedule = !state.expressMode && orders.some(o => o.needsReschedule && o.status !== 'cancelled' && o.status !== 'delivered');
   const needRefundInfo = !state.expressMode && orders.some(o => o.refundStatus === 'need_info');
 
@@ -126,76 +210,113 @@ export function renderMyOrders() {
     return;
   }
 
-  const preStatusMap = {
-    preorder_pending: { label: '⭐ รอแอดมินอนุมัติรับหิ้ว', cls: 'bg-indigo-100 text-indigo-700' },
-    preorder_approved: { label: '⭐ อนุมัติแล้ว — รอเลือกวัน & ชำระเงิน', cls: 'bg-amber-100 text-amber-800' }
-  };
+  // 1. รายการจองรับหิ้วแบบเก่าที่ยังไม่จ่ายเงิน -> แจ้งเตือนให้สั่งซื้อใหม่พร้อมชำระเงิน
+  const legacyUnpaidPreorders = orders.filter(o => o.status === 'preorder_pending' || o.status === 'preorder_approved');
 
-  listEl.innerHTML = orders.map(o => {
-    const st = preStatusMap[o.status] || statusMap[o.status] || statusMap.pending;
-    const rf = o.refundStatus && o.refundStatus !== 'none' ? refundStatusMap[o.refundStatus] : null;
-    const canCancel = o.status === 'pending' || o.status === 'confirmed';
+  // 2. รายการที่กำลังสั่ง / รอดำเนินการ -> ขึ้นแยกด้านบนใหญ่ๆ ชัดเจน
+  const activeOrders = orders.filter(o =>
+    o.status === 'pending' ||
+    o.status === 'confirmed' ||
+    (o.status === 'cancelled' && o.refundStatus && o.refundStatus !== 'none' && o.refundStatus !== 'completed')
+  );
 
-    return `
-      <div class="border rounded-2xl p-3.5 space-y-2.5 bg-white">
-        <div class="flex items-start justify-between gap-2">
-          <div>
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="font-bold text-sm text-slate-900">${escapeHtml(o.orderCode)}</span>
-              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${st.cls}">${st.label}</span>
-              ${rf ? `<span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${rf.cls}">${rf.label}</span>` : ''}
+  // 3. รายการที่สำเร็จแล้ว / ปิดงานแล้ว -> รวมอยู่ในกล่องสี่เหลี่ยม กดเข้าไปดูได้
+  const completedOrders = orders.filter(o =>
+    o.status === 'delivered' ||
+    (o.status === 'cancelled' && (!o.refundStatus || o.refundStatus === 'none' || o.refundStatus === 'completed'))
+  );
+
+  const legacyHtml = legacyUnpaidPreorders.length ? `
+    <div class="p-4 rounded-2xl bg-amber-50 border-2 border-amber-300 space-y-2.5 text-xs">
+      <p class="font-bold text-amber-900 text-sm">📢 แจ้งเตือนออเดอร์จองรับหิ้วเดิม (${legacyUnpaidPreorders.length} รายการ)</p>
+      <p class="text-amber-800">ตอนนี้หน้ารับหิ้วเปลี่ยนเป็น <strong>เลือกวันรับของและชำระเงินทันที</strong> แล้วครับ สำหรับรายการที่เคยจองไว้ก่อนหน้านี้ กรุณากดสั่งซื้อใหม่อีกครั้งพร้อมชำระเงินตามปกติได้เลยครับ</p>
+      <div class="space-y-2 pt-1">
+        ${legacyUnpaidPreorders.map(o => `
+          <div class="bg-white border border-amber-200 rounded-xl p-2.5 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-bold text-slate-900">${escapeHtml(o.orderCode)} · ฿${Number(o.total || 0).toLocaleString()}</p>
+              <p class="text-[11px] text-slate-500 truncate">${(o.items || []).map(it => `${it.name} x${it.qty}`).join(', ')}</p>
             </div>
-            <p class="text-xs text-slate-500 mt-0.5">
-              📅 นัดรับ: <strong>${o.deliveryDate ? formatThaiDate(o.deliveryDate) : 'รอเลือกวัน'}</strong> · ยอดสุทธิ <strong class="text-orange-600">฿${Number(o.total || 0).toLocaleString()}</strong>
-            </p>
+            <div class="flex gap-1.5 shrink-0">
+              <button onclick="app.switchBottomTab('preorder')" class="px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold">ไปสั่งใหม่</button>
+              <button onclick="app.moveMyOrderToTrash('${o.id}')" class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-600">ลบออก</button>
+            </div>
+          </div>`).join('')}
+      </div>
+    </div>` : '';
+
+  const activeHtml = activeOrders.length ? `
+    <div class="space-y-3">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold text-orange-600 uppercase tracking-wide">🔥 กำลังดำเนินการ (${activeOrders.length})</span>
+      </div>
+      ${activeOrders.map(o => buildCustomerOrderCardHTML(o, true)).join('')}
+    </div>` : '';
+
+  const completedHtml = completedOrders.length ? `
+    <div class="pt-2">
+      <button type="button" onclick="app.toggleCompletedOrdersBox()"
+        class="w-full p-4 rounded-2xl bg-emerald-50/80 hover:bg-emerald-100/70 border-2 border-emerald-200 flex items-center justify-between gap-3 text-left transition">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">
+            ${completedOrders.length}
           </div>
-          ${o.slipData ? `<button onclick="app.viewSlip('${o.id}')" class="text-[11px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 shrink-0">ดูสลิป</button>` : ''}
+          <div>
+            <p class="font-bold text-sm text-emerald-950">✅ รายการที่สำเร็จแล้ว & ประวัติย้อนหลัง</p>
+            <p class="text-xs text-emerald-700">กดเพื่อ${state.showCompletedOrders ? 'ซ่อน' : 'ดู'}รายการที่เคยสั่งทั้งหมด (${completedOrders.length} บิล)</p>
+          </div>
         </div>
+        <span class="text-emerald-700 font-bold text-sm shrink-0">${state.showCompletedOrders ? '▲ ซ่อน' : '▼ เปิดดู'}</span>
+      </button>
+      ${state.showCompletedOrders ? `
+        <div class="mt-3 space-y-2.5 pl-1">
+          ${completedOrders.map(o => buildCustomerOrderCardHTML(o, false)).join('')}
+        </div>` : ''}
+    </div>` : '';
 
-        <div class="text-xs text-slate-600 bg-slate-50 rounded-xl p-2.5 space-y-0.5">
-          ${(o.items || []).map(it => `<div class="flex justify-between"><span>${escapeHtml(it.name)} x ${it.qty}</span><span>฿${Number(it.price || 0) * Number(it.qty || 0)}</span></div>`).join('')}
-        </div>
-
-        ${o.status === 'preorder_approved' ? `
-          <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-300 flex items-center justify-between gap-2 text-xs">
-            <span class="text-indigo-900 font-semibold">⭐ แอดมินอนุมัติรับหิ้วแล้ว! กดเลือกวันรับของและชำระเงินได้เลย</span>
-            <button onclick="app.openPayPreorderModal('${o.id}')" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shrink-0">เลือกวัน & จ่ายเงิน</button>
-          </div>` : ''}
-
-        ${o.needsReschedule && o.status !== 'cancelled' && o.status !== 'delivered' ? `
-          <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-xs">
-            <span class="text-rose-700 font-medium">⚠️ วันรับของเดิมงดส่ง กรุณาเลือกวันใหม่</span>
-            <button onclick="app.openRescheduleModal('${o.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold shrink-0">เลือกวันใหม่</button>
-          </div>` : ''}
-
-        ${o.refundStatus === 'need_info' ? `
-          <div class="p-2.5 rounded-xl bg-rose-50 border border-rose-300 flex items-center justify-between gap-2 text-xs">
-            <span class="text-rose-800 font-medium">💸 แอดมินยกเลิกบิลและรอเลขบัญชีคืนเงิน</span>
-            <button onclick="app.openCustomerRefundInfoModal('${o.id}')" class="px-3 py-1 rounded-lg bg-rose-600 text-white font-semibold shrink-0">ส่งเลขบัญชี</button>
-          </div>` : ''}
-
-        ${o.refundSlipData ? `
-          <button onclick="app.viewRefundSlip('${o.id}')" class="w-full py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold">
-            ✅ ดูสลิปโอนเงินคืนจากแอดมิน
-          </button>` : ''}
-
-        <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
-          ${o.status !== 'cancelled' && o.status !== 'preorder_pending' && o.status !== 'preorder_approved'
-            ? `<button type="button" onclick="app.openPickupPassModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-semibold">
-                🎫 บัตรรับของ
-              </button>`
-            : '<span></span>'}
-          ${canCancel
-            ? `<button type="button" onclick="app.openCustomerCancelModal('${o.id}')" class="text-xs px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 font-medium">
-                ❌ ยกเลิก / ขอคืนเงิน
-              </button>`
-            : ''}
-        </div>
-      </div>`;
-  }).join('');
+  listEl.innerHTML = legacyHtml + activeHtml + completedHtml;
 }
 
 export const memberActions = {
+  toggleCompletedOrdersBox() {
+    state.showCompletedOrders = !state.showCompletedOrders;
+    renderMyOrders();
+  },
+
+  async moveMyOrderToTrash(orderId) {
+    if (!confirm('ย้ายประวัติออเดอร์นี้ไปที่ถังขยะของฉัน? (จะถูกลบถาวรอัตโนมัติใน 30 วัน)')) return;
+    try {
+      await updateDoc(doc(db, 'orders', orderId), {
+        customerTrashed: true,
+        customerTrashedAt: serverTimestamp()
+      });
+    } catch (err) {
+      alert('ลบประวัติไม่สำเร็จ: ' + err.message);
+    }
+  },
+
+  selectProfileRole(role) {
+    state.profileRoleDraft = role === 'teacher' ? 'teacher' : 'student';
+    const isTeacher = state.profileRoleDraft === 'teacher';
+
+    const stuBtn = document.getElementById('prof-role-student-btn');
+    const tchBtn = document.getElementById('prof-role-teacher-btn');
+    if (stuBtn) stuBtn.className = !isTeacher
+      ? 'py-2 rounded-xl bg-orange-500 text-white font-semibold text-xs shadow-sm'
+      : 'py-2 rounded-xl bg-slate-100 text-slate-600 font-medium text-xs';
+    if (tchBtn) tchBtn.className = isTeacher
+      ? 'py-2 rounded-xl bg-indigo-600 text-white font-semibold text-xs shadow-sm'
+      : 'py-2 rounded-xl bg-slate-100 text-slate-600 font-medium text-xs';
+
+    document.getElementById('prof-student-fields')?.classList.toggle('hidden', isTeacher);
+    document.getElementById('prof-teacher-fields')?.classList.toggle('hidden', !isTeacher);
+
+    const roomInput = document.getElementById('prof-room');
+    const teacherInput = document.getElementById('prof-teacher-room');
+    if (roomInput) roomInput.required = !isTeacher;
+    if (teacherInput) teacherInput.required = isTeacher;
+  },
+
   openMemberAuth() {
     document.getElementById('member-auth-error').classList.add('hidden');
     this.switchAuthMode('login');
@@ -281,7 +402,7 @@ export const memberActions = {
     if (showEdit) {
       state.avatarDraft = undefined;
       const p = state.userProfile || {};
-      document.getElementById('profile-modal-title').textContent = hasProfile ? '✏️ แก้ไขโปรไฟล์' : '🎓 ลงทะเบียนข้อมูลนักเรียน';
+      document.getElementById('profile-modal-title').textContent = hasProfile ? '✏️ แก้ไขโปรไฟล์' : '🎓 ลงทะเบียนข้อมูลสมาชิก';
       document.getElementById('profile-modal-subtitle').textContent = hasProfile ? 'อัปเดตข้อมูลส่วนตัวหรือเปลี่ยนรูปโปรไฟล์' : 'กรอกครั้งเดียว ใช้สั่งของได้ตลอดเลยครับ';
       document.getElementById('profile-invite-wrap').classList.toggle('hidden', hasProfile || !state.settings.inviteCode);
 
@@ -291,9 +412,15 @@ export const memberActions = {
       document.getElementById('prof-firstname').value = p.firstName || '';
       document.getElementById('prof-grade').value = p.grade || 'ม.5';
       document.getElementById('prof-room').value = p.room || '';
-      document.getElementById('prof-student-id').value = p.studentId || '';
+      if (document.getElementById('prof-teacher-room')) {
+        document.getElementById('prof-teacher-room').value = p.teacherRoom || (p.role === 'teacher' ? p.classRoom : '') || '';
+      }
+      const phoneInput = document.getElementById('prof-phone') || document.getElementById('prof-student-id');
+      if (phoneInput) phoneInput.value = p.phone || '';
       document.getElementById('prof-contact').value = p.contact || '';
       document.getElementById('profile-cancel-edit-btn').classList.toggle('hidden', !hasProfile);
+
+      this.selectProfileRole(p.role || 'student');
     } else {
       document.getElementById('profile-modal-title').textContent = '👤 โปรไฟล์ของฉัน';
       document.getElementById('profile-modal-subtitle').textContent = 'ข้อมูลส่วนตัวสำหรับสั่งซื้อสินค้า';
@@ -351,19 +478,31 @@ export const memberActions = {
     if (isNew && state.settings.inviteCode) {
       const inv = (document.getElementById('prof-invite')?.value || '').trim().toUpperCase();
       if (inv !== String(state.settings.inviteCode).trim().toUpperCase()) {
-        return alert('รหัสลับนักเรียนไม่ถูกต้องครับ กรุณาถามรหัสจากเจ้าของร้าน');
+        return alert('รหัสลับไม่ถูกต้องครับ กรุณาถามรหัสจากเจ้าของร้าน');
       }
     }
 
-    const grade = document.getElementById('prof-grade').value;
-    const room = document.getElementById('prof-room').value.trim();
+    const isTeacher = state.profileRoleDraft === 'teacher';
+    const grade = isTeacher ? 'ครู' : document.getElementById('prof-grade').value;
+    const room = isTeacher ? '' : document.getElementById('prof-room').value.trim();
+    const teacherRoomRaw = isTeacher ? (document.getElementById('prof-teacher-room')?.value || '').trim() : '';
+    const classRoom = isTeacher
+      ? (teacherRoomRaw.startsWith('ห้องพักครู') ? teacherRoomRaw : `ห้องพักครู${teacherRoomRaw}`)
+      : `${grade}/${room}`;
+
+    const phoneEl = document.getElementById('prof-phone') || document.getElementById('prof-student-id');
+    const phone = (phoneEl?.value || '').trim();
+
     const data = {
+      role: isTeacher ? 'teacher' : 'student',
       nickname: document.getElementById('prof-nickname').value.trim(),
       firstName: document.getElementById('prof-firstname').value.trim(),
       grade,
       room,
-      classRoom: `${grade}/${room}`,
-      studentId: document.getElementById('prof-student-id').value.trim(),
+      teacherRoom: teacherRoomRaw,
+      classRoom,
+      phone,
+      studentId: '',
       contact: document.getElementById('prof-contact').value.trim(),
       email: state.user.email || '',
       updatedAt: serverTimestamp()
